@@ -108,7 +108,7 @@
     "privacy": {
         "title": "Gizlilik ve aydınlatma",
         "intro": "Hangi kişisel verileri neden ve ne kadar süre sakladığımız, hangi sağlayıcıların bu verileri aldığı ve haklarınız. Bu sayfa 6698 sayılı KVKK m. 10 uyarınca aydınlatma metnimizdir.",
-        "updated": "2026-12-30",
+        "updated": "2027-01-02",
         "summaryTitle": "Kısaca",
         "summary": [
             "Hesap güvenliği, santral karşılaştırma talepleri, teklifler, faturalama ve destek için veri sorumlusu biziz. Çalışma alanındaki üyeler, dosyalar ve alıcı listeleri için şirketinizin veri işleyeniyiz.",
@@ -153,9 +153,9 @@
                         ],
                         [
                             "Çalışma alanı ve santral",
-                            "Üyelik rolleri, davetler, santral bilgileri, koordinatlar, piyasa kodu, üretim dosyaları, duruşlar, notlar",
+                            "Üyelik rolleri, davetler, santral bilgileri, koordinatlar, piyasa kodu, üretim dosyaları, bağlı cihazların ölçümleri, duruşlar, notlar",
                             "Şirketiniz hukuki sebebi belirler ve sizi bilgilendirir, biz şirketiniz adına işleriz.",
-                            "Santral aktifken. Silinen santraller 30 gün. Dosya içeriği aktarım bitince veya süresi dolunca (1-30 gün) silinir. Kapanan davetler 90 gün."
+                            "Santral aktifken. Silinen santraller 30 gün. Bağlı cihazlardan gelen ham kayıtlar 35 gün. Dosya içeriği aktarım bitince veya süresi dolunca (1-30 gün) silinir. Kapanan davetler 90 gün."
                         ],
                         [
                             "Tahmin e-postaları",
@@ -174,12 +174,6 @@
                             "IP adresi, tarayıcı bilgisi, cihaz oturumları, hız sınırı önbelleği, anahtarlı e-posta özeti",
                             "Güvenli işletme meşru menfaatimiz ve yasal yükümlülük (KVKK m. 5/2-ç, f · GDPR m. 6/1-f)",
                             "Önbellek 24 saat, sistem kayıtları 30 gün, güvenlik kayıtları 1 yıl."
-                        ],
-                        [
-                            "Ana sayfadaki gökyüzü ve güneş yolu",
-                            "Cloudflare'in IP adresinden türettiği ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
-                            "Ana sayfada bulunduğunuz yere uygun gökyüzünü ve güneşin yolunu göstermekteki meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f). Şehri sayfadan değiştirebilirsiniz.",
-                            "Pyracast tarafından saklanmaz; yalnızca sayfa açıkken kullanılır. Bu veriyle profil çıkarmaz, sizi izlemeyiz."
                         ],
                         [
                             "Teklifler ve faturalama",
@@ -246,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Trafik yönlendirme, güvenlik, ana sayfa için yaklaşık konum ve varsayılan dil",
-                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
+                            "Trafik yönlendirme, güvenlik ve ilk ziyarette dil seçimi",
+                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke",
                             "ABD ve diğer ülkeler"
                         ],
                         [
@@ -292,14 +286,9 @@
                         ],
                         ["Dil tercihi", "pyracast_language", "365 gün"],
                         [
-                            "Ana sayfada seçtiğiniz santral",
-                            "pyracast.chosenPlant",
+                            "Sitede seçtiğiniz santral",
+                            "pyracast.chosenPlant, pyracast.chosenPlantName",
                             "Seçim kullanılana veya sekme kapanana kadar"
-                        ],
-                        [
-                            "Gün doğumu animasyonunu bir kez gösterme",
-                            "sunrise",
-                            "Sekme kapanana kadar"
                         ],
                         [
                             "Giriş dönüşü, davet ve tek seferlik uyarılar",

@@ -7,14 +7,14 @@
    `intervals.py` follows `Plant.forecast_interval_minutes`, falling back from 15 to 60.
    When [delivery stops](forecast-email.md#settings), visibility ends on the later of
    yesterday and the first day off. Below the production-day minimum in
-   `method_outlook.py`, label forecasts provisional everywhere.
+   `method_outlook.py`, say once how many days of output the forecast rests on.
 2. **Past** — the clock chooses the round, never its result.
    `src/pyracast/plants/standing_forecast.py` holds the gates: `plan` (D−1 15:30, the
    default), `sale` (D−1 12:30) and `intraday` (one hour before each hour). The last live
    round visible strictly before it stands, with outages and dated capacity as recorded
    now. Without one a day holds its [estimate](retrospective-values.md), never in
    `intraday`. [Sales reports](forecast-issuance.md) share the gate. Comparison offers the
-   others on filed days where they differ, `intraday` beside the KGÜP forecast.
+   others on filed days where they differ, including [priced sales](low-price-stops.md#day-ahead-sales) from the same round, `intraday` beside the KGÜP forecast.
 3. **Outages** — apply full stops and replay compatible losses on the latest coherent
    committed refresh. Withhold uncertain intervals. Zero export limits zero daylight
    quarters. `src/pyracast/method_forecasts/other_figure.py` offers at most one

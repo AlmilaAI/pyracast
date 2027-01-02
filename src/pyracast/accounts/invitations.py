@@ -11,7 +11,8 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, User
 from django.core.mail import EmailMultiAlternatives
 from django.db import connection, transaction
-from django.db.models import BooleanField, Exists, OuterRef, Q, QuerySet, Value
+from django.db.models import BigIntegerField, BooleanField, Exists, OuterRef, Q, QuerySet, Value
+from django.db.models.functions import Cast
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.translation import gettext as _
@@ -37,8 +38,10 @@ from pyracast.accounts.models import (
     InvitationRevocation,
     InvitationState,
     Membership,
+    OutboundMail,
     OutboundMailError,
     OutboundMailKind,
+    OutboundMailStatus,
     Tenant,
     WorkspaceAdminChange,
     WorkspaceInvitation,
@@ -47,6 +50,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.processes import lock_account
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
+from pyracast.json_transforms import KT
 
 INVITATION_LIFETIME = timedelta(days=7)
 # Two-key advisory lock space ("PYIV") that serializes budget checks per sender and per address.
@@ -193,21 +197,25 @@ def preview_workspace_invitation(token: str, viewer: User | AnonymousUser) -> In
 
 
 def _seconds_until_free(
-    budget: InvitationBudget, invitations: QuerySet[WorkspaceInvitation], now: datetime
+    budget: InvitationBudget,
+    invitations: QuerySet[WorkspaceInvitation],
+    mail: QuerySet[OutboundMail],
+    now: datetime,
 ) -> int | None:
     # Revoked and accepted rows count too: the budget bounds mail sent, not invitations open.
-    blocking = (
-        invitations.filter(created_at__gt=now - budget.window)
-        .order_by("-created_at")
-        .values_list("created_at", flat=True)[budget.limit - 1 : budget.limit]
-    )
+    cutoff = now - budget.window
+    sent = invitations.filter(created_at__gt=cutoff).values_list("created_at", flat=True)
+    requested = mail.filter(created_at__gt=cutoff).values_list("created_at", flat=True)
+    blocking = sent.union(requested, all=True).order_by("-created_at")[
+        budget.limit - 1 : budget.limit
+    ]
     created_at = next(iter(blocking), None)
     if created_at is None:
         return None
     return max(1, math.ceil((created_at + budget.window - now).total_seconds()))
 
 
-def _check_budgets(
+def check_invitation_budgets(
     access: WorkspaceAccess, actor: User, tenant_id: int, email: str, now: datetime
 ) -> None:
     approved_ids = _approved_workspace_ids()
@@ -225,10 +233,17 @@ def _check_budgets(
     invitations = WorkspaceInvitation.objects.all()
     to_address = invitations.filter(email=email)
     from_workspace = to_address.filter(tenant_id=tenant_id)
+    installer = OutboundMail.objects.filter(
+        kind=OutboundMailKind.ACCOUNT_CONNECTED, context__has_key="subject_id"
+    ).exclude(context__told="ready")
+    workspace = installer.filter(context__provider=str(tenant_id))
+    recipient = workspace.filter(recipient=email)
     # An invitation whose mail failed or may not have arrived can be reissued at once; the longer
     # budgets still count it.
-    budgets: list[tuple[InvitationBudget, QuerySet[WorkspaceInvitation]]] = [
-        (WORKSPACE_HOURLY, invitations.filter(tenant_id=tenant_id)),
+    budgets: list[
+        tuple[InvitationBudget, QuerySet[WorkspaceInvitation], QuerySet[OutboundMail]]
+    ] = [
+        (WORKSPACE_HOURLY, invitations.filter(tenant_id=tenant_id), workspace),
         (
             RESEND,
             from_workspace.exclude(
@@ -237,25 +252,33 @@ def _check_budgets(
                     InvitationDeliveryStatus.FAILED,
                 )
             ),
+            recipient.exclude(status__in=(OutboundMailStatus.FAILED, OutboundMailStatus.UNCERTAIN)),
         ),
-        (SENDER_DAILY, invitations.filter(created_by=actor)),
-        (RECIPIENT_WORKSPACE_DAILY, from_workspace),
+        (
+            SENDER_DAILY,
+            invitations.filter(created_by=actor),
+            installer.filter(context__told=str(actor.pk)),
+        ),
+        (RECIPIENT_WORKSPACE_DAILY, from_workspace, recipient),
     ]
     if not exempt:
         unapproved = invitations.exclude(tenant_id__in=approved_ids).exclude(
             created_by__in=platform_accounts()
         )
+        other = installer.alias(
+            workspace_key=Cast(KT("context__provider"), BigIntegerField())
+        ).exclude(workspace_key__in=approved_ids)
         budgets.extend(
             (
-                (RECIPIENT_DAILY, unapproved.filter(email=email)),
-                (UNAPPROVED_HOURLY, unapproved),
-                (UNAPPROVED_DAILY, unapproved),
+                (RECIPIENT_DAILY, unapproved.filter(email=email), other.filter(recipient=email)),
+                (UNAPPROVED_HOURLY, unapproved, other),
+                (UNAPPROVED_DAILY, unapproved, other),
             )
         )
     waits = {
         budget.reason: wait
-        for budget, rows in budgets
-        if (wait := _seconds_until_free(budget, rows, now)) is not None
+        for budget, rows, requests in budgets
+        if (wait := _seconds_until_free(budget, rows, requests, now)) is not None
     }
     if not waits:
         return
@@ -301,7 +324,7 @@ def invite_workspace_member(
     if Membership.objects.filter(tenant_id=tenant_id, user__email__iexact=email).exists():
         raise DomainError(ErrorCode.INVITATION_MEMBER_EXISTS)
     now = timezone.now()
-    _check_budgets(access, actor, tenant_id, email, now)
+    check_invitation_budgets(access, actor, tenant_id, email, now)
     replaced = Q(email=email) | Q(role=WorkspaceRole.ADMIN) if admin_role else Q(email=email)
     # Expired invitations are superseded too: one invitation per address stays open.
     WorkspaceInvitation.objects.filter(replaced, tenant_id=tenant_id).revoke(
@@ -462,6 +485,9 @@ def accept_workspace_invitation(actor: User, token: str) -> Membership:
     invitation.accepted_at = timezone.now()
     invitation.accepted_by = actor
     invitation.save(update_fields=["accepted_at", "accepted_by"])
+    from pyracast.notifications.recipients import membership_changed
+
+    membership_changed(membership, invitation.accepted_at)
     record_security_event(
         SecurityEvent.INVITATION_ACCEPTED,
         user_id=actor.pk,

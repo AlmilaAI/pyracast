@@ -22,6 +22,12 @@ class UnitIdentity:
 
 
 @dataclass(frozen=True, slots=True)
+class FinalUnit:
+    unit: UnitIdentity
+    dated_organization: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Evidence:
     payload: list[Any]
     retrieved_at: datetime

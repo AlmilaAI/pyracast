@@ -44,6 +44,7 @@
     <dl class="facts facts--compact">
       <div><dt>{% translate "Sender" %}</dt><dd>{% if sender %}{{ sender.name }} {% endif %}<a class="text-link" href="{% url 'admin:workspace_email_sender' %}">{% if sender %}{% translate "Change" %}{% else %}{% translate "Enter" %}{% endif %}</a></dd></div>
       <div><dt>{% translate "People who want no emails" %}</dt><dd>{{ refusals }} <a class="text-link" href="{% url 'admin:workspace_email_refusals' %}">{% translate "Open" context "list" %}</a></dd></div>
+      <div><dt>{% translate "Returned forecast emails" %}</dt><dd>{{ unreachable }} <a class="text-link" href="{% url 'admin:workspace_returned_mail' %}">{% translate "Open" context "list" %}</a></dd></div>
     </dl>
   </section>
 </div></div>

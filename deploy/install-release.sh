@@ -92,6 +92,7 @@ switched=0
 recorded=0
 promoted=0
 gated=0
+notice_dir=/var/lib/pyracast/gateway-maintenance
 
 # A new PostgreSQL major starts on its own empty data directory, so the site would serve without its data.
 require_running_postgres_major() {
@@ -136,8 +137,7 @@ ready() {
     "https://$site_address:8443/health/ready/") || return $?
   [[ $response == ok ]]
 }
-# Sets the runtime role's password to the release's staged runtime secret, the version host.json
-# names. Only while no API or web container runs: their next connections would use another one.
+# Rotate both runtime logins only after every client has stopped.
 switch_runtime() {
   python3 "$release/deploy/bootstrap_database.py" switch-runtime "$release" "$secrets"
 }
@@ -146,14 +146,17 @@ switch_runtime() {
 resume_previous() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving \
     && python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json \
+    && rm -f "$notice_dir/notice.yml" \
     && "${old[@]}" up -d --wait --wait-timeout 180 && ready \
     && rm -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
 }
 stop_application() {
   "${compose[@]}" stop -t 660 dispatcher || stopped=0
-  "${compose[@]}" stop -t 660 worker background notifications || stopped=0
+  "${compose[@]}" stop -t 660 worker background links notifications || stopped=0
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
-  "${compose[@]}" stop -t 30 web || stopped=0
+  if [[ ! -f $notice_dir/notice.yml ]]; then
+    "${compose[@]}" stop -t 30 web || stopped=0
+  fi
   "${compose[@]}" stop -t 100 api || stopped=0
 }
 
@@ -171,8 +174,7 @@ helper_marker() {
 cleanup() {
   result=$?
   trap - EXIT
-  # Only the lock wait asks the Release job to try the same release again, and only admit ends it as
-  # overtaken: both come before this trap, so the same status of a later command is a failure.
+  # Lock waits and admission precede this trap. Later commands cannot request retry or supersession.
   if (( result == 75 || result == 4 )); then result=1; fi
   if (( result != 0 )); then
     if (( promoted == 0 && recorded == 0 && maintenance_started == 1 )); then
@@ -206,14 +208,14 @@ cleanup() {
           stop_application
         fi
         if (( stopped == 1 )); then
-          echo 'Release failed during maintenance. Every stop command succeeded; the application is stopped.' >&2
+          echo 'Release failed during maintenance. All database writers stopped. Stop any remaining web container before using the recovery helper.' >&2
         else
           echo "Release failed during maintenance. A stop command failed; the application may still run. Check with: ${compose[*]} ps" >&2
         fi
         if (( noticed == 0 )); then
           echo "The maintenance notice did not start. Check with: ${compose[*]} ps gateway maintenance" >&2
         elif (( stopped == 1 )); then
-          echo 'The gateway shows the maintenance notice.' >&2
+          echo 'The gateway shows the maintenance notice for the application.' >&2
         else
           echo 'The maintenance notice runs; the gateway shows it once api and web stop.' >&2
         fi
@@ -272,7 +274,7 @@ full_release_reason() {
 converge_roles() {
   python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
 }
-# Only the dump the held session names is a recovery point; the data disk keeps no other.
+# Leave the held recovery point and any pending uploads on the data disk.
 discard_dumps() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json discard
 }
@@ -302,7 +304,7 @@ release_lightly() {
   begin_maintenance
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance
   # Forecasts and meter readings go on while the long jobs end, and mail until both are through.
-  "${compose[@]}" stop -t 660 background
+  "${compose[@]}" stop -t 660 background links
   "${compose[@]}" stop -t 660 worker
   "${compose[@]}" stop -t 660 dispatcher notifications
   "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
@@ -311,35 +313,72 @@ release_lightly() {
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 worker notifications
   promote
   # Only the dispatcher publishes work: it starts last, so a previous release that returns meets none of this one's.
-  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background links
+}
+# Wait for the gateway to load the route before stopping api. An atomic rename keeps
+# the watcher from reading a partial rule. Only the container stops protect the database.
+show_maintenance() {
+  local status
+  install -m 0644 "$release/deploy/notice.yml" "$notice_dir/notice.next"
+  mv -T "$notice_dir/notice.next" "$notice_dir/notice.yml"
+  for _ in {1..10}; do
+    status=$(curl --silent --show-error --noproxy '*' --max-time 2 --output /dev/null \
+      --write-out '%{http_code}' --resolve "$site_address:8443:127.0.0.1" \
+      "https://$site_address:8443/app/") || status=
+    if [[ $status == 503 ]]; then return 0; fi
+    sleep 0.5
+  done
+  echo 'The gateway did not show the maintenance notice.' >&2
+  return 1
+}
+same_database_images() {
+  local service container image
+  for service in postgres rabbitmq; do
+    grep -Fxq "${service^^}_IMAGE=${!service}" "$previous/deploy/release.env" || return 1
+    container=$("${old[@]}" ps --quiet "$service") || return 1
+    image=$(docker inspect --format '{{.Config.Image}}' "$container") || return 1
+    [[ $image == "${!service}" ]] || return 1
+  done
 }
 release_in_full() {
+  local strategy
+  local -a copy=()
+  # The serving helper runs until promotion. Neither support service may need a downgrade.
+  if (( blocked_before == 0 )) && [[ -n $previous && -f $previous/deploy/frozen.py ]] \
+    && [[ ! -e /var/lib/pyracast/frozen-backup.json ]] && same_database_images; then
+    sync -f "$release"
+    copy=(--allow-copy)
+  fi
+  strategy=$(python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" "${copy[@]}" --check-room)
   begin_maintenance
   if [[ -L /opt/pyracast/current ]]; then
     if (( blocked_before == 0 )); then resumable=1; fi
     # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
     "${old[@]}" stop -t 660 dispatcher
-    "${compose[@]}" stop -t 660 worker background notifications
-    # This release's gateway answers with the notice once api and web stop.
+    "${compose[@]}" stop -t 660 worker background links notifications
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
     if (( resumable == 1 )); then
       edge_answers
       gated=1
     fi
-    "${compose[@]}" stop -t 30 web
+    show_maintenance
     "${compose[@]}" stop -t 100 api
   fi
   switch_runtime
   switched=1
   probe_database api
-  # Back up the running database before a new support image can modify its data directory.
-  dump_database
+  if [[ $strategy == frozen ]]; then
+    resumable=0
+    python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 freeze "${release##*/}"
+  else
+    dump_database
+  fi
   "${compose[@]}" up -d postgres
   wait_for_database
   # RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
   python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
   "${compose[@]}" up -d rabbitmq
-  if [[ -n $previous ]]; then record_recovery; fi
+  if [[ -n $previous && $strategy != frozen ]]; then record_recovery; fi
   "${compose[@]}" run --rm --no-deps migrate
   "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
   # Migrate creates the ledger table with the runtime role's default privileges; converge again.
@@ -347,19 +386,39 @@ release_in_full() {
   rm -f "$secrets/migration.env"
 
   "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
-  # From here an application may send, so a restore of the recorded dump must hold until lifted.
-  if (( recorded == 1 )); then
+  if [[ $strategy == frozen ]]; then
+    # Keep both the maintenance route and a database write fence until current is durable.
+    "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c \
+      'ALTER ROLE pyracast_app IN DATABASE pyracast SET default_transaction_read_only = on;
+       ALTER ROLE pyracast_links IN DATABASE pyracast SET default_transaction_read_only = on'
+  elif (( recorded == 1 )); then
     python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
   fi
+  # Reopen as soon as the HTTP services are healthy, while the workers start.
+  if [[ -n $previous ]]; then
+    "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
+  fi
+  if [[ $strategy == frozen ]]; then
+    "${compose[@]}" exec -T api python -c \
+      'import sys, urllib.request; sys.exit(urllib.request.urlopen("http://127.0.0.1:8000/health/ready/", timeout=8).read() != b"ok")'
+    promote
+    python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 enable-writes
+  fi
+  rm -f "$notice_dir/notice.yml"
   # Until this release is current, the host recovers with the previous one, which may not know
-  # `background` and would leave it running.
-  "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0
+  # `background` or `links` and would leave them running.
+  "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 --scale links=0
   ready
   if (( gated == 0 )); then edge_answers; fi
-  promote
-  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background
+  if (( promoted == 0 )); then promote; fi
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background links
 }
 trap cleanup EXIT
+
+install -d -o root -g root -m 0755 /var/lib/pyracast/content "$notice_dir"
+# Docker needs the file mount point inside the read-only directory watched by Traefik.
+touch "$notice_dir/routes.yml"
+if (( blocked_before == 0 )); then rm -f "$notice_dir/notice.yml"; fi
 
 already_live="Release $revision with these images is already live; its units, service and readiness are checked."
 if [[ $previous == "$release" ]]; then
@@ -392,7 +451,6 @@ if [[ $previous == "$release" ]]; then
 fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
-install -d -o root -g root -m 0755 /var/lib/pyracast/content
 install -d -o 65532 -g 65532 -m 0755 /var/lib/pyracast/market-rules
 cp -a "$bundle/deploy" "$release/"
 chown -R root:root "$release"

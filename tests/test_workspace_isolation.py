@@ -49,6 +49,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
+from pyracast.metering.final_plans import final_plan_hours
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -719,8 +720,48 @@ def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -
     ("route", "method"), list(CASES), ids=[f"{method} {route}" for route, method in CASES]
 )
 def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
-    route: str, method: str, pair: WorkspacePair, inputs: InputReads
+    route: str,
+    method: str,
+    pair: WorkspacePair,
+    inputs: InputReads,
+    settings: LazySettings,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    if route.endswith("/installer/"):
+        settings.PYRACAST_PLANT_LINKS = True
+    if route.endswith(("/links/", "/links/installer/")):
+        from pyracast.links.connections import change as change_link
+        from pyracast.links.runtime import collect
+        from pyracast.links.simulator import Simulator
+
+        settings.PYRACAST_PLANT_LINKS = True
+        morning = NOW - timedelta(hours=6)
+        if route.endswith("/installer/"):
+            monkeypatch.setattr(timezone, "now", lambda: morning)
+        change_link(
+            Member(pair.b.screens.admin),
+            pair.b.tenant_id,
+            "check",
+            account=pair.b.connection_id,
+            revision=1,
+        )
+        transport = httpx.MockTransport(Simulator(setup=True, stuck=True))
+        collect(pair.b.connection_id, transport=transport)
+        if route.endswith("/installer/"):
+            change_link(
+                Member(pair.b.screens.admin),
+                pair.b.tenant_id,
+                "choose",
+                account=pair.b.connection_id,
+                revision=3,
+                choices={"NE=1": pair.b.plant.pk},
+            )
+            with monkeypatch.context() as clock:
+                for interval in range(9):
+                    stamp = morning + timedelta(minutes=interval * 15)
+                    clock.setattr(timezone, "now", lambda at=stamp: at)
+                    collect(pair.b.connection_id, transport=transport)
+            monkeypatch.setattr(timezone, "now", lambda: NOW)
     case = CASES[route, method]
     policy = ROUTE_POLICIES[route][method]
     control = _control(policy)
@@ -1955,6 +1996,14 @@ def _twin(
     return result
 
 
+def _archived_final(plant: Plant) -> list[tuple[str, datetime, Decimal]]:
+    day = MORNING.date() + timedelta(days=1)
+    hours = final_plan_hours(plant, day, day)
+    assert len(hours) == 24
+    assert {(h.uevcb_eic, h.planned_mwh) for h in hours} == {("40W0123456789ABC", Decimal(7))}
+    return [(h.uevcb_eic, h.interval_start, h.planned_mwh) for h in hours]
+
+
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     catalogue = "power-plant-list-by-organization-id"
     shared = [item for _, item in market.calls if item.endpoint == catalogue]
@@ -2091,6 +2140,7 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     )
     assert applications
     return {
+        "final_plan": _archived_final(a.plant),
         "plant_period": calls,
         "platform_directory": [(item.endpoint, item.retry, item.status) for item in platform],
         "private_applications": applications,
@@ -2311,6 +2361,7 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
         start_weather(patch)
         weather_calls = weather_attempts(patch, clock)
         a, operator, _, reviews = _run_history("alone", clock, patch)
+        final = _archived_final(a.plant)
         shared = observation_digests()
         purchases = list(weather_calls)
         before = comparison_for(a, operator)
@@ -2422,6 +2473,7 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
                     )
                     branch_reviews.append(_review(branch_a, admin, operator))
                     snapshots.append(comparison_for(branch_a, operator).snapshot())
+                assert _archived_final(branch_a.plant) == final
                 assert attempts == [
                     attempt
                     for plant, attempt in market.calls
@@ -2910,6 +2962,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
             (OutboundMailKind.PLANT_SUSPENDED, event),
             (OutboundMailKind.ZERO_PRICE_HOURS, site),
             (OutboundMailKind.FIRST_EMAIL_STEP, system.tenant),
+            (OutboundMailKind.ADDRESS_UNREACHABLE, system.tenant),
             (OutboundMailKind.WORKSPACE_INVITATION, None),
             (OutboundMailKind.PASSWORD_CHANGED, None),
         ]:

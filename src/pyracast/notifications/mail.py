@@ -41,6 +41,7 @@ def render_message(
     prepared_at: datetime,
     stale: bool,
     loss_prompt: Mapping[str, object] | None = None,
+    due_line: str = "",
 ) -> EmailMultiAlternatives:
     with translation.override(delivery.language):
         return _restore_message(
@@ -49,7 +50,7 @@ def render_message(
                 prepared_at=prepared_at,
                 report_context=report_context,
                 stale=stale,
-                mail=forecast_mail(delivery),
+                mail=forecast_mail(delivery, due_line=due_line),
                 loss_prompt=loss_prompt,
             ),
         )
@@ -67,14 +68,14 @@ def _plain_message(
 
 
 def build_unavailable_message(
-    delivery: NotificationDelivery, now: datetime
+    delivery: NotificationDelivery,
 ) -> tuple[EmailMultiAlternatives, dict[str, object]]:
     existing = delivery.prepared_message
     if isinstance(existing, dict) and existing.get("format") == PreparedMessageFormat.PLAIN:
         payload = existing
     else:
         with translation.override(delivery.language):
-            subject, body = unavailable_text(delivery, now)
+            subject, body = unavailable_text(delivery)
         payload = {
             "format": PreparedMessageFormat.PLAIN,
             "subject": subject,

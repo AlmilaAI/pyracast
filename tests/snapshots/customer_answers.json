@@ -440,22 +440,6 @@
                 null
               ],
               [
-                "Plants with previous forecast",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants updating",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Plants with outages",
                 1,
                 null,
@@ -2134,6 +2118,8 @@
               [
                 "Date",
                 "Compared hours",
+                "Imbalance hours",
+                "KÜPST hours",
                 "KGÜP imbalance (TL)",
                 "Forecast imbalance (TL)",
                 "Imbalance difference (TL)",
@@ -2142,6 +2128,8 @@
                 "KÜPST difference (TL)",
                 "Outage hours",
                 "No-forecast hours",
+                "No-forecast imbalance hours",
+                "No-forecast KÜPST hours",
                 "No-forecast plan imbalance (TL)",
                 "No-forecast plan KÜPST (TL)",
                 "Not calculated hours",
@@ -2151,12 +2139,16 @@
               [
                 "2026-11-01 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2168,12 +2160,16 @@
               [
                 "2026-11-02 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2185,12 +2181,16 @@
               [
                 "2026-11-03 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2202,12 +2202,16 @@
               [
                 "2026-11-04 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2219,12 +2223,16 @@
               [
                 "2026-11-05 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2236,12 +2244,16 @@
               [
                 "2026-11-06 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2253,12 +2265,16 @@
               [
                 "2026-11-07 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2270,12 +2286,16 @@
               [
                 "2026-11-08 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -2297,7 +2317,8 @@
                 "Reason",
                 "Outage",
                 "Output (MWh)",
-                "KGÜP (MWh)",
+                "First KGÜP (MWh)",
+                "Last KGÜP (MWh)",
                 "Forecast (MWh)",
                 "PTF (TL/MWh)",
                 "SMF (TL/MWh)",
@@ -2347,7 +2368,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. KGÜP was used in place of actual sales. Past forecasts include recorded outages."
+                "Estimated calculation. First KGÜP was used in place of actual sales. Past forecasts include recorded outages."
               ],
               [
                 "Not calculated",
@@ -3835,6 +3856,7 @@
               "recipients": [
                 "support-parity-forecast-operations-overnight-distribution@example.test"
               ],
+              "returned": [],
               "scheduled_for": "2026-11-09T07:00:00Z",
               "sent_at": "2026-11-09T07:00:00Z",
               "source_age_seconds": null,
@@ -4236,6 +4258,12 @@
               "restore_blocker": null
             }
           ]
+        }
+      ],
+      "/api/tenants/1/unreachable-addresses/": [
+        200,
+        {
+          "addresses": []
         }
       ]
     },
@@ -4662,22 +4690,6 @@
               [
                 "Plants without a forecast",
                 1,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants with previous forecast",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants updating",
-                0,
                 null,
                 null,
                 null,
@@ -6354,6 +6366,8 @@
               [
                 "Date",
                 "Compared hours",
+                "Imbalance hours",
+                "KÜPST hours",
                 "KGÜP imbalance (TL)",
                 "Forecast imbalance (TL)",
                 "Imbalance difference (TL)",
@@ -6362,6 +6376,8 @@
                 "KÜPST difference (TL)",
                 "Outage hours",
                 "No-forecast hours",
+                "No-forecast imbalance hours",
+                "No-forecast KÜPST hours",
                 "No-forecast plan imbalance (TL)",
                 "No-forecast plan KÜPST (TL)",
                 "Not calculated hours",
@@ -6371,12 +6387,16 @@
               [
                 "2026-11-01 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6388,12 +6408,16 @@
               [
                 "2026-11-02 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6405,12 +6429,16 @@
               [
                 "2026-11-03 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6422,12 +6450,16 @@
               [
                 "2026-11-04 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6439,12 +6471,16 @@
               [
                 "2026-11-05 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6456,12 +6492,16 @@
               [
                 "2026-11-06 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6473,12 +6513,16 @@
               [
                 "2026-11-07 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6490,12 +6534,16 @@
               [
                 "2026-11-08 00:00:00",
                 0,
+                0,
+                0,
                 null,
                 null,
                 null,
                 null,
                 null,
                 null,
+                0,
+                0,
                 0,
                 0,
                 null,
@@ -6517,7 +6565,8 @@
                 "Reason",
                 "Outage",
                 "Output (MWh)",
-                "KGÜP (MWh)",
+                "First KGÜP (MWh)",
+                "Last KGÜP (MWh)",
                 "Forecast (MWh)",
                 "PTF (TL/MWh)",
                 "SMF (TL/MWh)",
@@ -6567,7 +6616,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. KGÜP was used in place of actual sales. Past forecasts include recorded outages."
+                "Estimated calculation. First KGÜP was used in place of actual sales. Past forecasts include recorded outages."
               ],
               [
                 "Not calculated",
@@ -7855,6 +7904,7 @@
               "recipient_count": 1,
               "recipient_roles": null,
               "recipients": null,
+              "returned": null,
               "scheduled_for": "2026-11-09T07:00:00Z",
               "sent_at": "2026-11-09T07:00:00Z",
               "source_age_seconds": null,
@@ -8215,6 +8265,13 @@
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
         }
+      ],
+      "/api/tenants/1/unreachable-addresses/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
       ]
     }
   },
@@ -8331,6 +8388,20 @@
         {
           "code": "invitation_unavailable",
           "message": "This invitation is no longer valid. Ask the workspace administrator for a new one."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/links/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/links/installer/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
@@ -8705,6 +8776,13 @@
           "message": "Check the highlighted values and try again."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/unreachable-addresses/<int:entry_id>/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
+        }
+      ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [
         400,
         {
@@ -8915,6 +8993,20 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/links/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/links/installer/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
@@ -9191,6 +9283,13 @@
         {
           "code": "workspace_admin_required",
           "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/unreachable-addresses/<int:entry_id>/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
         }
       ],
       "PUT api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/": [

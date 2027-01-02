@@ -4,13 +4,16 @@ import string
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from email import policy
 from email.parser import BytesParser
 from typing import Literal
 
+from allauth.account.models import EmailAddress
 from django.core.mail import EmailMessage
 from django.db import connection
 from django.db.models import Case, F, Q, Value, When
+from django.utils import timezone
 
 from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -27,6 +30,14 @@ from pyracast.notifications.models import (
     ReminderRecipient,
     ReminderRecipientTie,
     ReminderSchedule,
+)
+from pyracast.notifications.unreachable import (
+    close_departed,
+    close_unlisted,
+    hold_for_administrator,
+    open_entries,
+    tell_administrator,
+    unreached,
 )
 from pyracast.regions.models import Region
 
@@ -534,20 +545,28 @@ def freeze_recipients(delivery: NotificationDelivery, addresses: Sequence[str]) 
     )
 
 
-def narrow_recipients(delivery: NotificationDelivery, current: Sequence[str]) -> list[str]:
-    """Deletes the candidate rows that are revoked or no longer current; rows never return."""
+def narrow_recipients(
+    delivery: NotificationDelivery, current: Sequence[str], *, leaving: bool = False
+) -> list[str]:
+    """Deletes the candidate rows that are revoked or no longer current; rows never return.
+    As the email leaves, paused ones are left out but keep their rows for the day's next email;
+    if nobody else is left, they are mailed all the same: no plant's email ends by itself."""
     keys = {recipient_key(address) for address in current}
-    rows = list(DeliveryRecipient.objects.filter(delivery=delivery).order_by("pk"))
+    candidates = DeliveryRecipient.objects.filter(delivery=delivery).order_by("pk")
+    rows = list(candidates.annotate(unreached=unreached() if leaving else Value(value=False)))
     kept = [row for row in rows if not row.revoked and row.key in keys]
     if excluded := [row.pk for row in rows if row not in kept]:
         DeliveryRecipient.objects.filter(pk__in=excluded).delete()
+    if leaving:
+        kept = [row for row in kept if not row.unreached] or kept
     return [row.address for row in kept]
 
 
 def record_roles(
     delivery: NotificationDelivery, addresses: Sequence[str], placed: Sequence[RecipientRole]
 ) -> None:
-    """Writes every remaining row's header of this attempt, so a retry keeps no earlier role."""
+    """Writes every remaining row's header of this attempt and who is left out of it, so a retry
+    keeps nothing of an earlier one."""
     keys = {
         role: [
             recipient_key(address)
@@ -557,14 +576,15 @@ def record_roles(
         for role in (RecipientRole.TO, RecipientRole.CC)
     }
     DeliveryRecipient.objects.filter(delivery=delivery).update(
+        paused=~Q(key__in=[recipient_key(address) for address in addresses]),
         role=Case(
             *(When(key__in=found, then=Value(role)) for role, found in keys.items() if found),
             default=Value(RecipientRole.BCC),
-        )
+        ),
     )
 
 
-def _envelope(delivery: NotificationDelivery) -> list[DeliveryRecipient]:
+def _written_for(delivery: NotificationDelivery) -> list[DeliveryRecipient]:
     return [
         row
         for row in delivery.recipient_rows.all()
@@ -572,9 +592,18 @@ def _envelope(delivery: NotificationDelivery) -> list[DeliveryRecipient]:
     ]
 
 
+def _envelope(delivery: NotificationDelivery) -> list[DeliveryRecipient]:
+    return [row for row in _written_for(delivery) if not row.paused]
+
+
 def delivery_addresses(delivery: NotificationDelivery) -> list[str]:
     """The envelope once the transmit marker is set, otherwise the rows not revoked."""
     return [row.address for row in _envelope(delivery)]
+
+
+def original_addresses(delivery: NotificationDelivery) -> list[str]:
+    """Whom the email was written for, also those a pause left out of it."""
+    return [row.address for row in _written_for(delivery)]
 
 
 def delivery_recipient_count(delivery: NotificationDelivery) -> int | None:
@@ -686,6 +715,22 @@ def remove_member_recipients(
         leaving=leaving,
         mode="revoke",
     )
+    now = timezone.now()
+    close_departed(tenant_id, membership_id, now)
+    close_unlisted(tenant_id, now)
+
+
+def membership_changed(membership: Membership, now: datetime) -> None:
+    """Somebody joined or became the administrator. A typed address of theirs that emails do not
+    reach is their person's matter from now on, and an administrator learns of the others."""
+    user = membership.user
+    verified = EmailAddress.objects.filter(user=user, verified=True).values_list("email", flat=True)
+    open_entries(membership.tenant_id).filter(
+        membership=None, key__in=recipient_keys([user.email, *verified])
+    ).update(membership=membership)
+    if membership.role == WorkspaceRole.ADMIN:
+        hold_for_administrator(membership.tenant_id)
+        tell_administrator(membership.tenant_id, now)
 
 
 def erase_account_recipients(

@@ -17,10 +17,21 @@ cleanup() {
   rm -rf -- "$temporary"
   exit "$result"
 }
+export DATA_ROOT=$temporary
+mkdir -m 0755 "$temporary/gateway-maintenance"
+touch "$temporary/gateway-maintenance/"{routes,tls}.yml
 export SITE_ADDRESS=localhost ACME_EMAIL=smoke@example.com
 export HTTP_BIND=127.0.0.1:18080 HTTPS_BIND=127.0.0.1:18443 LOCAL_HTTPS_BIND=127.0.0.1:18444
+export LINKS_ENV_FILE="$temporary/links.env"
 export RUNTIME_ENV_FILE="$temporary/runtime.env" BROKER_ENV_FILE="$temporary/broker.env"
 export MIGRATION_ENV_FILE="$temporary/migration.env" DATABASE_ENV_FILE="$temporary/database.env"
+links_password=$(openssl rand -hex 32)
+printf 'PGPASSWORD=%s\n' "$links_password" > "$LINKS_ENV_FILE"
+cat >> "$LINKS_ENV_FILE" <<'ENV'
+PYRACAST_SECRET_KEY=container-smoke-only-93e4628185e354a7b06c9d1202375a543cf34c69e8e3233c
+PGUSER=pyracast_links
+PYRACAST_RABBITMQ_URL=amqp://pyracast:smoke-broker@rabbitmq:5672/%2F
+ENV
 cat > "$RUNTIME_ENV_FILE" <<'ENV'
 PYRACAST_SECRET_KEY=container-smoke-only-93e4628185e354a7b06c9d1202375a543cf34c69e8e3233c
 PGUSER=pyracast_app
@@ -34,6 +45,8 @@ printf 'RABBITMQ_DEFAULT_USER=pyracast\nRABBITMQ_DEFAULT_PASS=smoke-broker\n' > 
 printf 'POSTGRES_PASSWORD=smoke-bootstrap-only\n' > "$DATABASE_ENV_FILE"
 printf 'PGUSER=pyracast_owner\nPGPASSWORD=smoke-owner\n' > "$MIGRATION_ENV_FILE"
 if command -v cygpath >/dev/null; then
+  DATA_ROOT=$(cygpath -m "$temporary")
+  LINKS_ENV_FILE=$(cygpath -m "$LINKS_ENV_FILE")
   RUNTIME_ENV_FILE=$(cygpath -m "$RUNTIME_ENV_FILE")
   BROKER_ENV_FILE=$(cygpath -m "$BROKER_ENV_FILE")
   MIGRATION_ENV_FILE=$(cygpath -m "$MIGRATION_ENV_FILE")
@@ -146,6 +159,7 @@ done
 "${superuser[@]}" -Atc "SELECT 'smoke-logged-probe'"
 "${superuser[@]}" -Atc 'SELECT count(*) FROM pg_stat_statements' >/dev/null
 mkdir "$temporary/rotated"
+printf 'PGUSER=pyracast_links\nPGPASSWORD=smoke-links-rotated\n' > "$temporary/rotated/links.env"
 printf 'PGUSER=pyracast_app\nPGPASSWORD=smoke-rotated\n' > "$temporary/rotated/runtime.env"
 printf 'PGUSER=pyracast_owner\nPGPASSWORD=smoke-owner-rotated\n' > "$temporary/rotated/migration.env"
 "${bootstrap[@]}" converge "$temporary" "$temporary/rotated"
@@ -159,7 +173,7 @@ runtime_connects
 database_log=$("${compose[@]}" logs --no-log-prefix postgres)
 [[ $database_log == *smoke-logged-probe* ]]
 [[ $database_log != *SCRAM-SHA-256* && $database_log != *smoke-rotated* ]]
-[[ $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
+[[ $database_log != *smoke-links-rotated* && $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
 # The installer reads exit 3 as a due migration and any other failure as a refusal.
 due=0
 "${compose[@]}" run --rm --no-deps migrate pyracast check_release || due=$?
@@ -169,6 +183,89 @@ fi
 "${compose[@]}" run --rm --no-deps --user 0 --cap-add CHOWN dispatcher python -c "import os; os.chown('/market-rules', 65532, 65532)"
 "${bootstrap[@]}" converge "$temporary" "$temporary"
 "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
+check_links() {
+  "${compose[@]}" run --rm -T --no-deps links python - <<'PY'
+import django
+django.setup()
+from django.db import connection
+with connection.cursor() as cursor:
+    cursor.execute("SELECT current_user, current_setting('transaction_read_only'), "
+                   "has_any_column_privilege('auth_user', 'SELECT'), "
+                   "has_column_privilege('links_sourcegrant', 'progress', 'UPDATE')")
+    assert cursor.fetchone() == ('pyracast_links', 'off', False, True)
+PY
+}
+check_links
+if [[ $part == restore && $(uname) == Linux ]]; then
+uv run --no-project --python 3.15.2 python - "$temporary" "$root" <<'PY'
+import dataclasses
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[2])
+from deploy import backup, frozen, reset_database as db
+
+directory = Path(sys.argv[1]) / "freeze"
+def release(letter):
+    path = directory / (letter * 40 + "-" + letter * 12)
+    shutil.copytree(directory.parent / "deploy", path / "deploy")
+    return path
+
+old, new = release("a"), release("b")
+host = db.Host(directory / "config", old, "smoke", "", marker=directory / "marker", state=directory)
+host.marker.write_text(json.dumps({"revision": new.name[:40], "started_at": "smoke"}))
+def oid(name):
+    return db.psql(host, "postgres", "-Atc", f"SELECT oid FROM pg_database WHERE datname='{name}'").strip()
+
+original = oid("pyracast")
+counts = db.table_counts(host)
+frozen.create(host, new.name)
+assert oid("pyracast_before") == original != oid("pyracast")
+db.psql(host, "pyracast", "-c", "DELETE FROM django_migrations")
+compose = db.compose(host)
+container = db.capture([*compose, "ps", "-q", "postgres"]).strip()
+db.capture(["docker", "kill", container])
+# The kill returns before the exit; Compose would take the dying container for a running one.
+db.capture(["docker", "wait", container])
+db.capture([*compose, "up", "-d", "--wait", "--no-deps", "postgres"])
+point = frozen.read(host, host.marker.read_bytes())
+def reject_wrong_oid(script):
+    try:
+        db.psql(host, "postgres", "-v", "original=0", script=script)
+    except subprocess.CalledProcessError:
+        assert oid("pyracast_before") == original
+    else:
+        raise AssertionError("A different database was accepted")
+
+reject_wrong_oid(frozen.ROLLBACK)
+(host.state / "frozen.reserve").unlink()
+frozen.rollback(host)
+point.save(host.frozen)
+frozen.rollback(host)
+assert oid("pyracast") == original and db.table_counts(host) == counts
+db.check_roles(host)
+frozen.create(host, new.name)
+for role in ("pyracast_app", "pyracast_links"):
+    db.psql(host, "postgres", "-c", f"ALTER ROLE {role} IN DATABASE pyracast SET default_transaction_read_only = on")
+host = dataclasses.replace(host, release=new)
+frozen.enable_writes(host)
+db.check_roles(host)
+assert not db.psql(host, "postgres", "-Atc", "SELECT 1 FROM pg_db_role_setting WHERE "
+                   "setrole IN ('pyracast_app'::regrole, 'pyracast_links'::regrole) AND 'default_transaction_read_only=on'=ANY(setconfig)")
+host.marker.unlink()
+db.psql(host, "pyracast", "-c", "CREATE TABLE after_open AS SELECT 1 AS id")
+reject_wrong_oid(frozen.RETIRE)
+backup.upload_backup = lambda bucket, name, archive: shutil.copyfile(archive, directory / "upload")
+assert frozen.finish_backup(host) == 0
+assert (directory / "upload").stat().st_size
+assert not host.frozen_backup.exists() and not oid("pyracast_before")
+assert db.psql(host, "pyracast", "-Atc", "SELECT id FROM after_open").strip() == "1"
+db.psql(host, "pyracast", "-c", "DROP TABLE after_open")
+PY
+fi
 if [[ $part == service ]]; then
 "${compose[@]}" run --rm --no-deps migrate pyracast check_release
 no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
@@ -196,11 +293,11 @@ if [[ $part == service ]]; then
 # services must hash to the label the running containers carry. Only new gateway files change it.
 next="$temporary/next"
 cp -R "$root/deploy" "$next"
-cp "$RUNTIME_ENV_FILE" "$BROKER_ENV_FILE" "$DATABASE_ENV_FILE" "$next/"
+cp "$RUNTIME_ENV_FILE" "$LINKS_ENV_FILE" "$BROKER_ENV_FILE" "$DATABASE_ENV_FILE" "$next/"
 next_hash() {
   local folder
   folder=$(gateway_files "$next")
-  RUNTIME_ENV_FILE="$next/runtime.env" BROKER_ENV_FILE="$next/broker.env" DATABASE_ENV_FILE="$next/database.env" \
+  LINKS_ENV_FILE="$next/links.env" RUNTIME_ENV_FILE="$next/runtime.env" BROKER_ENV_FILE="$next/broker.env" DATABASE_ENV_FILE="$next/database.env" \
     GATEWAY_ROUTES="$folder/routes.yml" ORIGIN_PULL_CA="$folder/origin-pull-ca.pem" \
     docker compose -p pyracast-smoke -f "$next/compose.yaml" -f "$next/compose.smoke.yaml" config --hash "$1"
 }
@@ -642,9 +739,9 @@ PY
 "${compose[@]}" exec -T dispatcher pyracast dispatch
 "${compose[@]}" stop -t 30 dispatcher
 # A live weather run under way is read to its end, at most seven minutes; a release waits for it too.
-"${compose[@]}" stop -t 450 worker background notifications
+"${compose[@]}" stop -t 450 worker background links notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
-for service in dispatcher worker background notifications; do
+for service in dispatcher worker background links notifications; do
   code=$(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")")
   [[ $code == 0 ]] || { echo "$service exited with $code instead of draining." >&2; exit 1; }
 done
@@ -679,7 +776,7 @@ awk 'BEGIN {
 }' > "$temporary/production.csv"
 send_import() {
   "${tls_curl[@]}" "${member[@]}" -H "X-CSRFToken: $csrf_token" --form "file=@$temporary/production.csv" \
-    --output /dev/null --write-out '%{http_code}' "$imports"
+    --dump-header "$temporary/import-response" --output /dev/null --write-out '%{http_code}' "$imports"
 }
 "${compose[@]}" stop -t 30 api web
 "${secure_curl[@]}" --output /dev/null https://localhost:18443/app/ &
@@ -705,7 +802,41 @@ django.setup()
 from pyracast.plants.models import ProductionImportJob
 assert bytes(ProductionImportJob.objects.get().file_bytes) == sys.stdin.buffer.read()
 ' < "$temporary/production.csv"
+# During a migration a write cannot reach Django, even while an in-flight request drains.
+notice="$temporary/gateway-maintenance/notice"
+wait_for_app_status() {
+  for _ in {1..20}; do
+    if [[ $("${tls_curl[@]}" --max-time 2 --output /dev/null --write-out '%{http_code}' \
+      https://localhost:18443/app/) == "$1" ]]; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+static_headers() {
+  "${secure_curl[@]}" -H 'Accept-Encoding: gzip' --output /dev/null --dump-header - \
+    https://localhost:18443/static/admin/css/base.css \
+    | grep -Ei '^(cache-control|content-encoding|content-type|vary):' | sort
+}
+serving_headers=$(static_headers)
+install -m 0644 "$root/deploy/notice.yml" "$notice.next"
+mv "$notice.next" "$notice.yml"
+wait_for_app_status 503
 "${compose[@]}" stop -t 30 api
+[[ $(static_headers) == "$serving_headers" ]]
+for path in / /robots.txt /sitemap.xml /market-rules.json /app/sw.js; do
+  "${secure_curl[@]}" --output /dev/null "https://localhost:18443$path"
+done
+for path in /app/proof/ /admin/login/; do
+  [[ $("${tls_curl[@]}" --max-time 2 -H 'Accept: text/html' --output "$temporary/page" \
+    --write-out '%{http_code}' "https://localhost:18443$path") == 503 ]]
+  grep -qF '<title>Pyracast maintenance</title>' "$temporary/page"
+done
+[[ $("${tls_curl[@]}" --max-time 2 --data '{}' --dump-header "$temporary/refused" \
+  --output "$temporary/report" --write-out '%{http_code}' https://localhost:18443/api/csp-reports/) == 503 ]]
+grep -qi '^x-pyracast-write: refused' "$temporary/refused"
+jq -e '.code == "maintenance"' "$temporary/report" >/dev/null
+rm "$notice.yml"
+wait_for_app_status 200
 [[ $("${tls_curl[@]}" --max-time 10 --output /dev/null --write-out '%{http_code}' \
   https://localhost:18443/health/ready/) == 503 ]]
 # In place of api: takes the start of each request and breaks the connection.
@@ -718,6 +849,7 @@ with socket.create_server(("", 8000)) as server:
             print(connection.recv(1024).split(b" ")[0].decode(), flush=True)
 '
 [[ $(send_import) == 503 ]]
+if grep -qi '^x-pyracast-write:' "$temporary/import-response"; then exit 1; fi
 [[ $(docker logs pyracast-smoke-breaking | grep -cx POST) == 1 ]]
 docker rm --force pyracast-smoke-breaking
 "${compose[@]}" start api
@@ -781,7 +913,7 @@ User.objects.create_user(username='reset-smoke', email='reset-smoke@example.com'
                          password='reset-smoke-sign-in-4c1e9a')
 PY
 application_running() {
-  "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
+  "${compose[@]}" ps --services --status running api web dispatcher worker background links notifications
 }
 "${reset_tool[@]}" prepare
 [[ -f "$temporary/release-blocked" ]]
@@ -803,6 +935,7 @@ prepare
 "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d pyracast \
   -c 'DROP TABLE auth_user, plants_plant CASCADE'
 "${reset_tool[@]}" restore --confirm "$object"
+check_links
 [[ ! -e "$temporary/release-blocked" ]]
 ready
 "${compose[@]}" exec -T api python - <<'PY'
@@ -842,6 +975,8 @@ refused=0
 [[ -s "$temporary/empty.dump" ]]
 "${compose[@]}" run --rm --no-deps migrate
 "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
+"${bootstrap[@]}" converge "$temporary" "$temporary"
+check_links
 "${compose[@]}" up -d --wait --wait-timeout 180
 ready
 "${compose[@]}" exec -T api python - <<'PY'

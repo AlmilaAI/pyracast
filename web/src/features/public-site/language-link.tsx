@@ -35,11 +35,13 @@ export function LanguageLink({
     language,
     href,
     className,
+    label,
     children,
 }: {
     language: Language;
     href: string;
     className?: string;
+    label?: string;
     children: ReactNode;
 }) {
     useEffect(() => {
@@ -80,6 +82,7 @@ export function LanguageLink({
         <a
             className={className}
             href={href}
+            aria-label={label}
             hrefLang={language}
             lang={language}
             onAuxClick={(e: MouseEvent<HTMLAnchorElement>) => {

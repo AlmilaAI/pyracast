@@ -201,6 +201,11 @@ class RetrospectiveUnit(models.Model):
                 condition=Q(outcome=UnitOutcome.NOT_COMPUTED) & ~Q(replacement_key=""),
                 name="retrospectiveunit_refused_idx",
             ),
+            models.Index(
+                fields=("dispatched_at",),
+                condition=Q(dispatched_at__isnull=False),
+                name="retrospectiveunit_dispatch_idx",
+            ),
         )
         constraints = (
             models.UniqueConstraint(

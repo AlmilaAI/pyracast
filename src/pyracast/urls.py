@@ -9,6 +9,7 @@ from pyracast.api.feed_tokens import (
     WorkspaceFeedTokensView,
     WorkspaceFeedTokenView,
 )
+from pyracast.api.links import ConnectionsView, InstallerView, ShareView
 from pyracast.api.portfolio import (
     FeedPortfolioCsvView,
     FeedPortfolioWorkbookView,
@@ -22,6 +23,7 @@ from pyracast.api.session import (
     SessionView,
 )
 from pyracast.api.trash import RestoreRegionView, TrashedRegionsView
+from pyracast.api.unreachable_addresses import UnreachableAddressesView, UnreachableAddressView
 from pyracast.api.views import (
     LocationChangeRequestsView,
     LocationChangeWithdrawView,
@@ -94,8 +96,16 @@ urlpatterns = [
     path("api/tenants/<int:tenant_id>/portfolio.csv", WorkspacePortfolioCsvView.as_view()),
     path("api/tenants/<int:tenant_id>/portfolio.xlsx", WorkspacePortfolioWorkbookView.as_view()),
     path("api/tenants/<int:tenant_id>/terms/", WorkspaceTermsView.as_view()),
+    path("api/installer/", InstallerView.as_view()),
+    path("api/tenants/<int:tenant_id>/links/installer/", ShareView.as_view()),
+    path("api/tenants/<int:tenant_id>/links/", ConnectionsView.as_view()),
     path("api/tenants/<int:tenant_id>/members/", WorkspaceMembersView.as_view()),
     path("api/tenants/<int:tenant_id>/members/<int:user_id>/", WorkspaceMemberView.as_view()),
+    path("api/tenants/<int:tenant_id>/unreachable-addresses/", UnreachableAddressesView.as_view()),
+    path(
+        "api/tenants/<int:tenant_id>/unreachable-addresses/<int:entry_id>/",
+        UnreachableAddressView.as_view(),
+    ),
     path("api/tenants/<int:tenant_id>/invitations/", WorkspaceInvitationsView.as_view()),
     path(
         "api/tenants/<int:tenant_id>/invitations/<int:invitation_id>/",

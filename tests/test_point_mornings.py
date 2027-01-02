@@ -28,8 +28,9 @@ from pyracast.method_forecasts.weather_history_reconcile import reconcile_weathe
 from pyracast.orchestration.dispatcher import dispatch_epias, phases
 from pyracast.orchestration.kinds import KINDS, METHOD_ISSUE, register_actors
 from pyracast.plants.approval import decide_review
-from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantConfiguration
 from pyracast.trash import RETENTION, purge_expired, trash_region
+from tests.support.immutable_rows import replace_rows
 from tests.support.late_morning import LATE, SECOND, plant_at_the_same_point
 from tests.support.method_issues import (
     accept_any_record,
@@ -310,9 +311,11 @@ def test_service_delay_covers_the_point_but_leaves_other_points_free(morning: Mo
         other.region.longitude = 36
         other.region.save(update_fields=("longitude",))
         assert plant.current_configuration is not None
-        type(plant.current_configuration).objects.filter(pk=plant.current_configuration.pk).update(
-            longitude=36
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=plant.current_configuration.pk),
+            longitude=36,
         )
+        plant.current_configuration.refresh_from_db()
         enroll(other, plant, patch, at=OPEN)
     feed(36)
 

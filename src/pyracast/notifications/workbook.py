@@ -20,10 +20,10 @@ from pyracast.notifications.report_notes import (
     assumed_state_line,
     back_in_service_notes,
     figure_columns,
-    grid_lines,
     grid_text,
     panels_text,
     stale_notice,
+    trading_lines,
     unchecked_outages_line,
     update_status_line,
 )
@@ -64,6 +64,15 @@ def _notes(
     notes: list[str] = []
     if report.details_to_check:
         notes.append(str(report.details_to_check.text))
+    if (record_days := report.provisional_record_days) is not None:
+        notes.append(
+            ngettext(
+                "Calculated with %(days)s day of the plant's production.",
+                "Calculated with %(days)s days of the plant's production.",
+                record_days,
+            )
+            % {"days": record_days}
+        )
     included = [shown for shown in figures if shown.outage == "included"]
     named = [shown for shown in included if not shown.price_stop]
     if any(not shown.outage_planned for shown in named):
@@ -81,7 +90,7 @@ def _notes(
         dict.fromkeys(
             line.replace(NBSP, " ")
             for item in days
-            for line in grid_lines(item, report.display_units)
+            for line in trading_lines(item, report.display_units)
         )
     )
     for item, shown in zip(days, figures, strict=True):
@@ -128,7 +137,10 @@ def _value_columns(
     report: ForecastReport, other: OtherDay | None, *, span: int
 ) -> tuple[DocumentColumn, ...]:
     names = figure_columns(report.display_units, other)
-    return tuple(DocumentColumn(name, span=span if other is None else 1) for name in names)
+    return tuple(
+        DocumentColumn(name, span=span - len(names) + 1 if index == 0 else 1)
+        for index, name in enumerate(names)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,6 +376,7 @@ def _interval_section(
             if interactive is not None
             else {}
         )
+        offer = None if quarter else item.offer
         rows: list[tuple[CellValue, ...]] = []
         for slot in listed_intervals(intervals, units, item.other):
             cells: list[CellValue] = [
@@ -388,11 +401,16 @@ def _interval_section(
                     )
                 else:
                     cells.append(number(energy, decimals=units.hourly_decimals))
+            if offer:
+                cells.append(
+                    number(offer["lots"][slot.start.astimezone(zone).hour][-1], decimals=0)
+                )
             rows.append(tuple(cells))
         columns = (
             DocumentColumn(_("From")),
             DocumentColumn(_("To")),
-            *_value_columns(report, item.other, span=span),
+            *_value_columns(report, item.other, span=span - int(offer is not None)),
+            *((DocumentColumn(_("Offer (lots)")),) if offer else ()),
         )
         blocks.append(DocumentBlock(banner=day(item.day), columns=columns, rows=tuple(rows)))
     return DocumentSection(heading=heading, blocks=tuple(blocks))
@@ -402,7 +420,9 @@ def build_workbook(report: ForecastReport) -> bytes:
     require_forecast_interval(report.resolution_minutes)
     ordered_days = tuple(reversed(report.mailed_days))
     figures = [figure(item) for item in ordered_days]
-    span = 2 if any(item.other for item in ordered_days) else 1
+    span = max(
+        (1 + int(bool(item.other)) + int(bool(item.offer)) for item in ordered_days), default=1
+    )
     interactive = _build_interactive(report, ordered_days[0], figures[0]) if ordered_days else None
     hourly_entries = [
         (item, shown, item.intervals) for item, shown in zip(ordered_days, figures, strict=True)

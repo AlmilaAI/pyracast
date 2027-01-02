@@ -145,6 +145,7 @@ from tests.support.workspace_screens import client_for
 
 ROOTS = frozenset(
     {
+        "links.SourceAccount",  # Grants point to accounts, which leave after the last grant.
         "regions.Region",
         "plants.Plant",
         "plants.PlantConfiguration",
@@ -190,6 +191,14 @@ FOREIGN_KEYS = {
     ("metering.EpiasMeterEvidence", "connection"): ORDERED,
     ("metering.EpiasMeterEvidence", "connection_revision"): ORDERED,
     ("metering.EpiasMeterEvidence", "resolves"): LEAVES_FIRST,
+    ("links.Device", "grant"): ORDERED,
+    ("links.Device", "replaces"): LEAVES_FIRST,
+    ("links.DeviceDay", "device"): ORDERED,
+    ("links.LinkedHour", "grant"): ORDERED,
+    ("links.SourceGrant", "account"): ORDERED,
+    ("links.SourceGrant", "plant"): ORDERED,
+    ("links.SourceInvite", "plant"): ORDERED,
+    ("links.SourceReply", "grant"): ORDERED,
     ("metering.EpiasConnection", "plant"): ORDERED,
     ("metering.EpiasConnectionRevision", "connection"): ORDERED,
     ("metering.EpiasSnapshot", "configuration"): ORDERED,
@@ -227,6 +236,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
     ("method_forecasts.SettledTermsMonth", "plant"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
+    ("notifications.MailReturn", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue_version"): ORDERED,
     ("notifications.NotificationDelivery", "predecessor"): LEAVES_FIRST,

@@ -19,6 +19,7 @@ import {
     turkishMethodArticles,
     withLiveServer,
 } from "./support/live-server";
+import { inPartOf, partOf } from "../src/lib/format/turkish-number";
 import { accessibilityViolations } from "./support/accessibility";
 import { expect, test } from "./support/test";
 
@@ -247,6 +248,19 @@ test("one setting opens both languages, their search entries and the method link
                 expect(html).toContain(
                     `<link rel="canonical" href="https://pyracast.app${address}"`,
                 );
+                const [, data] =
+                    html.match(
+                        /<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/s,
+                    ) ?? [];
+                const { total } = readFile(fixture);
+                expect(JSON.parse(data!)).toMatchObject({
+                    "@type": "Dataset",
+                    description: expect.stringContaining("Pyracast"),
+                    url: `https://pyracast.app${address}`,
+                    temporalCoverage: `${total.first_day}/${total.last_day}`,
+                    spatialCoverage: { "@type": "Place", name: "Türkiye" },
+                    creator: { name: "Pyracast" },
+                });
                 for (const [code, target] of [
                     ["tr", paths.tr],
                     ["en", paths.en],
@@ -261,6 +275,15 @@ test("one setting opens both languages, their search entries and the method link
                 }
                 expect(sitemap).toContain(
                     `<loc>https://pyracast.app${address}</loc>`,
+                );
+                const home = await (
+                    await get(language === "tr" ? "/tr/" : "/")
+                ).text();
+                expect(home.split(`href="${address}"`)).toHaveLength(2);
+                expect(home).toMatch(
+                    language === "tr"
+                        ? /10 lisanslı GES’in 8’inde bugünkü modelimiz/
+                        : /At 8 of 10 licensed plants, our current model/,
                 );
                 const method = await (await get(methodPages[language])).text();
                 expect(method.split(`href="${address}"`)).toHaveLength(2);
@@ -289,6 +312,14 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
                     for (const group of groups) {
                         const percents = percentages(file.total, group);
                         const closer = `${partsOf(file.total, group).reduce((sum, part) => sum + part.model_closer, 0)}/${plantsOf(file.total, group)}`;
+                        const change = (model: number, plan: number) => {
+                            const points = Math.round((model / plan - 1) * 100);
+                            const sign =
+                                points > 0 ? "+" : points < 0 ? "-" : "";
+                            return language === "tr"
+                                ? `${sign}%${Math.abs(points)}`
+                                : `${sign}${Math.abs(points)}%`;
+                        };
                         const cells = (measure: string) =>
                             result
                                 .locator(
@@ -307,13 +338,13 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
                                     `${language === "tr" ? energy.replace(".", ",") : energy} MWh`,
                                 ];
                             }),
-                            [closer],
+                            [closer, change(percents[0]!, percents[1]!)],
                         ]);
                         expect(await cells("ofOutput")).toEqual([
                             ...percents
                                 .slice(2)
                                 .map((value) => [shown(language, value)]),
-                            [closer],
+                            [closer, change(percents[2]!, percents[3]!)],
                         ]);
 
                         const panel = page.locator(
@@ -403,28 +434,38 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
                         .locator("dd");
                     await expect(scope).toContainText(
                         language === "tr"
-                            ? `${file.plants_with_public_output} lisanslı güneş santralinin ${compared} tanesi`
+                            ? `${file.plants_with_public_output} lisanslı güneş santralinden verisi ve ilk KGÜP'ü karşılaştırmaya yeten ${partOf(compared)}, toplayıcıların`
                             : `${compared} of the ${file.plants_with_public_output} licensed solar plants`,
                     );
-                    const { plants: darkPlants, days: darkDays } =
-                        file.output_in_the_dark;
-                    if (darkDays > 0) {
-                        const sentence =
-                            language === "tr"
-                                ? `${darkPlants === 1 ? "Bir" : darkPlants} santralde ${darkDays} gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı.`
-                                : `${darkDays} days at ${darkPlants === 1 ? "one plant" : `${darkPlants} plants`} were not counted: the published output had slipped into the night.`;
-                        expect(await scope.textContent()).toMatch(
-                            new RegExp(
-                                ` ${sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+                    const closer = partsOf(file.total, "all").reduce(
+                        (sum, part) => sum + part.model_closer,
+                        0,
+                    );
+                    await expect(page.locator("h1")).toHaveText(
+                        language === "tr"
+                            ? `Modelimiz ${compared} santralin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın.`
+                            : `At ${closer} of ${compared} plants, our model is closer to output than the first KGÜP.`,
+                    );
+                    if (file.days) {
+                        await page.setViewportSize({ width: 390, height: 844 });
+                        const list = page.locator(
+                            '[aria-labelledby="accuracy-daily"] details',
+                        );
+                        await list.locator("summary").click();
+                        await expect(
+                            list.locator("tbody td:first-of-type"),
+                        ).toHaveText(
+                            file.days.map((day) => String(day.plants)),
+                        );
+                        expect(
+                            await list.evaluate(
+                                (el) => el.scrollWidth - el.clientWidth,
                             ),
-                        );
-                    } else {
-                        await expect(scope).not.toContainText(
-                            language === "tr"
-                                ? "gece saatlerine"
-                                : "slipped into the night",
-                        );
+                        ).toBe(0);
                     }
+                    await page.setViewportSize({ width: 320, height: 640 });
+                    expect(await wideTo(page), language).toBeLessThanOrEqual(0);
+                    await page.setViewportSize({ width: 1280, height: 720 });
                 }
             },
             { PYRACAST_KGUP_ACCURACY: name },
@@ -440,13 +481,67 @@ async function withAccuracyFile(
     const name = path.join(folder, "figures.json");
     writeFileSync(name, JSON.stringify(content));
     try {
-        await withLiveServer(makeTempReleaseRoot(), fn, {
+        const root = makeTempReleaseRoot(turkishMethodArticles());
+        await withLiveServer(root, fn, {
             PYRACAST_KGUP_ACCURACY: name,
         });
     } finally {
         rmSync(folder, { recursive: true });
     }
 }
+
+test("Turkish counts carry the ending of the spoken number", () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(inPartOf)).toEqual([
+        "0'ında",
+        "1'inde",
+        "2'sinde",
+        "3'ünde",
+        "4'ünde",
+        "5'inde",
+        "6'sında",
+        "7'sinde",
+        "8'inde",
+        "9'unda",
+    ]);
+    expect(
+        [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 48, 49].map(partOf),
+    ).toEqual([
+        "10'u",
+        "20'si",
+        "30'u",
+        "40'ı",
+        "50'si",
+        "60'ı",
+        "70'i",
+        "80'i",
+        "90'ı",
+        "100'ü",
+        "48'i",
+        "49'u",
+    ]);
+});
+
+test("where the model is further away the table says so", async ({ page }) => {
+    const file = readFile(fixture);
+    const { other } = file.total;
+    other.model_error_wh = 1.25 * other.plan_error_wh;
+    other.model_error_shares = 1.5 * other.plan_error_shares;
+    await withAccuracyFile(file, async (origin) => {
+        for (const language of languages) {
+            await page.goto(origin + paths[language]);
+            const last = (measure: string) =>
+                page.locator(
+                    `[data-measure="${measure}"] [data-group="other"] td:last-child span`,
+                );
+            await expect(last("ofAcPower")).toHaveText(
+                language === "tr" ? "+%50" : "+50%",
+            );
+            await expect(last("ofOutput")).toHaveText(
+                language === "tr" ? "+%25" : "+25%",
+            );
+        }
+    });
+});
 
 test("without any output there is no share of it, only a dash", async ({
     page,
@@ -478,12 +573,12 @@ test("without any output there is no share of it, only a dash", async ({
 });
 
 const ofModel = {
-    tr: "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı.",
-    en: "What would our current model have forecast had it been running that day? Calculated from the previous day's weather forecasts.",
+    tr: "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleri ve önceki günlerin üretimiyle hesaplandı.",
+    en: "What would our current model have forecast had it been running that day? Calculated from the previous day's weather forecasts and the output of earlier days.",
 };
 const ofPlan = {
-    tr: "Santral için bildirilen ilk üretim programı. Sonradan güncellenebilir; güncellemeleri saymadık.",
-    en: "The first production plan filed for the plant. It can be updated later; we did not count the updates.",
+    tr: "Santral için bildirilen ilk üretim programı. Sonraki güncellemeler sayılmadı.",
+    en: "The first production plan filed for the plant. Later updates were not counted.",
 };
 const flagged = {
     after_prices: {
@@ -491,24 +586,12 @@ const flagged = {
         en: "The last forecast before the KGÜP deadline.",
     },
     low_price_stops: {
-        tr: "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor. Karşılaştırılan dönemde bu fiyat piyasa takvimine göre 14:00'te, KGÜP saatinden önce açıklanıyordu.",
-        en: "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices fall to that level, it forecasts zero for those hours. In the compared period, the market's timetable had these prices out at 14:00, before the KGÜP deadline.",
-    },
-    learned_from_settled_output: {
-        tr: "Model, sonradan kesinleşen üretim kayıtlarıyla öğrendi.",
-        en: "The model learned from output records that were settled later.",
+        tr: "Modelimiz, piyasa fiyatından satan santralin hangi fiyatta durduğunu öğrenir. KGÜP saatinden önce açıklanan kesin fiyat bu düzeye inerse o saatleri sıfır tahmin eder.",
+        en: "For a plant that sells at the market price, our model learns at which price it stops. When the final price is out before the KGÜP deadline and falls to that level, it forecasts zero for those hours.",
     },
     recorded_outages: {
         tr: "Kayıtlı kesintiler hesaba katıldı.",
         en: "Recorded outages were taken into account.",
-    },
-    unproven_arrival: {
-        tr: "Bazı hava tahminlerinin ne zaman ulaştığı doğrulanamadı.",
-        en: "We could not verify when some of the weather forecasts arrived.",
-    },
-    output_in_the_dark: {
-        tr: "Bir santralde 77 gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı.",
-        en: "77 days at one plant were not counted: the published output had slipped into the night.",
     },
 };
 
@@ -520,12 +603,7 @@ for (const holds of [true, false])
             ...readFile(fixture),
             after_prices: holds,
             low_price_stops: holds,
-            learned_from_settled_output: holds,
             recorded_outages: holds,
-            weather_arrival_proven: !holds,
-            output_in_the_dark: holds
-                ? { plants: 1, days: 77 }
-                : { plants: 0, days: 0 },
         };
         await withAccuracyFile(facts, async (origin) => {
             for (const language of languages) {
@@ -558,46 +636,19 @@ for (const holds of [true, false])
                 expect(sizes).toHaveLength(1);
                 await expect(result.locator("tr[data-group]")).toHaveCount(6);
                 const links = main.locator("a");
-                await expect(links).toHaveCount(1);
-                await expect(links).toHaveAttribute(
-                    "href",
+                expect(
+                    await links.evaluateAll((all) =>
+                        all.map((link) => link.getAttribute("href")),
+                    ),
+                ).toEqual([
                     language === "tr"
                         ? "/tr/proof-request/"
                         : "/proof-request/",
-                );
+                    methodPages[language],
+                ]);
             }
         });
     });
-
-test("days left out at several plants use the plural form in both languages", async ({
-    page,
-}) => {
-    const file: AccuracyFile = {
-        ...readFile(fixture),
-        output_in_the_dark: { plants: 2, days: 77 },
-    };
-    await withAccuracyFile(file, async (origin) => {
-        for (const language of languages) {
-            await page.goto(origin + paths[language]);
-            const scope = page
-                .locator('section[aria-labelledby="accuracy-result"] div', {
-                    has: page.locator("dt", {
-                        hasText: language === "tr" ? "Santraller" : "Plants",
-                    }),
-                })
-                .locator("dd");
-            const expected =
-                language === "tr"
-                    ? "2 santralde 77 gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı."
-                    : "77 days at 2 plants were not counted: the published output had slipped into the night.";
-            expect(await scope.textContent()).toMatch(
-                new RegExp(
-                    ` ${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-                ),
-            );
-        }
-    });
-});
 
 test("the accuracy page works without scripts, by keyboard, on a phone, enlarged and on paper", async ({
     browser,
@@ -683,4 +734,242 @@ test("the accuracy page has no accessibility violation", async ({ page }) => {
         },
         open,
     );
+});
+
+function withDays() {
+    const file = readFile(fixture);
+    // One tie, one day for the plan and 29 for the model. Same monthly sums.
+    const days = Array.from({ length: 31 }, (_, i) => ({
+        day: i ? `2099-06-${String(i).padStart(2, "0")}` : "2099-05-31",
+        plants: 10,
+        output_wh: (i ? 68 : 76) * 1e6,
+        model_error_wh: (i ? 7 : 16) * 1e6,
+        plan_error_wh: (i === 0 ? 16 : i === 1 ? 5 : i === 2 ? 21 : 13) * 1e6,
+    }));
+    // On these days the displayed errors differ by one more MWh than the rounded gap.
+    days[1]!.model_error_wh -= 499_000;
+    days[1]!.plan_error_wh += 499_000;
+    days[2]!.model_error_wh += 499_000;
+    days[2]!.plan_error_wh -= 499_000;
+    days[1]!.output_wh -= 500_000;
+    days[2]!.output_wh += 500_000;
+    return { ...file, days };
+}
+
+test("daily rows are optional, ordered, anonymous and reconcile with months and totals", () => {
+    const file = withDays();
+    expect(isAccuracyFile(readFile(fixture))).toBe(true);
+    expect(isAccuracyFile(file)).toBe(true);
+    const { days } = file;
+    for (const broken of [
+        null,
+        [],
+        days.slice(1),
+        days.toReversed(),
+        days.with(2, days[1]!),
+        ...[
+            { plants: 4 },
+            { plants: 11 },
+            { day: "2099-06-31" },
+            { plant: 1 },
+            { output_wh: 0 },
+            { model_error_wh: -1 },
+            { plan_error_wh: 1.5 },
+        ].map((change) => days.with(1, { ...days[1]!, ...change })),
+    ])
+        expect(isAccuracyFile({ ...file, days: broken })).toBe(false);
+    file.months[0]!.other.output_wh++;
+    file.months[1]!.other.output_wh--;
+    expect(isAccuracyFile(file)).toBe(false);
+    file.months = readFile(fixture).months;
+    file.total.yekdem.plan_error_wh++;
+    expect(isAccuracyFile(file)).toBe(false);
+});
+
+test("the comparison still works with a file without days", async ({
+    page,
+}) => {
+    const file = readFile(fixture);
+    file.total.other.plan_error_wh += 59e9;
+    await withAccuracyFile(file, async (origin) => {
+        for (const language of languages) {
+            await page.goto(origin + paths[language]);
+            await expect(page.locator("#accuracy-daily")).toHaveText(
+                language === "tr" ? "59 GWh daha az hata" : "59 GWh less error",
+            );
+            await expect(page.locator("#accuracy-daily + p")).toHaveText(
+                language === "tr"
+                    ? "Bugünkü modelimizin ve ilk KGÜP'ün gündüz saatlerindeki mutlak hatalarını her santral için saat saat topladık."
+                    : "We summed the absolute errors of our current model and the first KGÜP for each plant and daylight hour.",
+            );
+            await expect(page.locator("main input[type=range]")).toHaveCount(0);
+            await expect(
+                page.locator('[aria-labelledby="accuracy-result"] table'),
+            ).toBeVisible();
+        }
+    });
+});
+
+test.describe("Daily errors on a phone", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test("a day opens with both absolute errors by keyboard, mouse and touch", async ({
+        page,
+    }) => {
+        await withAccuracyFile(withDays(), async (origin) => {
+            for (const language of languages) {
+                const tr = language === "tr";
+                await page.goto(origin + paths[language]);
+                const field = page.locator(
+                    '[aria-labelledby="accuracy-daily"]',
+                );
+                const slider = field.getByRole("slider", {
+                    name: tr ? "Karşılaştırma günü" : "Comparison day",
+                });
+                await expect(field).toContainText(tr ? "29 gün" : "29 days");
+                await expect(field).toContainText(
+                    tr ? "1 gün Eşit" : "1 day Equal",
+                );
+                const read = async (
+                    date: string,
+                    model: number,
+                    plan: number,
+                ) => {
+                    await expect(field.locator("time")).toHaveText(date);
+                    const reading = field.locator('[aria-live="polite"]');
+                    await expect(reading).toContainText(
+                        `${tr ? "Model hatası" : "Model error"} ${model} MWh`,
+                    );
+                    await expect(reading).toContainText(
+                        `${tr ? "İlk KGÜP hatası" : "First KGÜP error"} ${plan} MWh`,
+                    );
+                    const delta = plan - model;
+                    const change =
+                        delta > 0
+                            ? tr
+                                ? "daha az hata"
+                                : "less error"
+                            : tr
+                              ? "daha çok hata"
+                              : "more error";
+                    await expect(reading).toContainText(
+                        delta
+                            ? `${Math.abs(delta)} MWh ${change}`
+                            : tr
+                              ? "Hatalar eşit"
+                              : "Equal errors",
+                    );
+                    await expect(slider).toHaveAttribute(
+                        "aria-valuetext",
+                        new RegExp(`${date}.*${model} MWh.*${plan} MWh`),
+                    );
+                };
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                await expect(
+                    field.locator('[aria-live="polite"]'),
+                ).toContainText("69 MWh");
+                await slider.press("ArrowLeft");
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
+                await slider.press("Home");
+                await read(tr ? "31 Mayıs 2099" : "31 May 2099", 16, 16);
+                await slider.press("ArrowRight");
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
+                await field
+                    .getByRole("button", {
+                        name: tr ? "Sonraki gün" : "Next day",
+                    })
+                    .click();
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                await field
+                    .getByRole("button", {
+                        name: tr ? "Önceki gün" : "Previous day",
+                    })
+                    .click();
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
+                await slider.press("End");
+                await read(tr ? "30 Haziran 2099" : "30 June 2099", 7, 13);
+                await slider.scrollIntoViewIfNeeded();
+                const box = (await slider.boundingBox())!;
+                const y = box.y + box.height / 2;
+                await page.mouse.click(box.x + 2, y);
+                await read(tr ? "31 Mayıs 2099" : "31 May 2099", 16, 16);
+                await page.touchscreen.tap(box.x + (box.width * 2.5) / 31, y);
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                expect(await accessibilityViolations(page)).toEqual([]);
+            }
+        });
+    });
+});
+
+test("without scripts all days remain in the plot and the table", async ({
+    browser,
+}) => {
+    const context = await browser.newContext({
+        javaScriptEnabled: false,
+        viewport: { width: 320, height: 700 },
+    });
+    const page = await context.newPage();
+    try {
+        await withAccuracyFile(withDays(), async (origin) => {
+            for (const language of languages) {
+                const tr = language === "tr";
+                await page.goto(origin + paths[language]);
+                const field = page.locator(
+                    '[aria-labelledby="accuracy-daily"]',
+                );
+                await expect(
+                    field.getByRole("img", {
+                        name: tr
+                            ? "Günlük hata farkı, MWh"
+                            : "Daily error difference, MWh",
+                    }),
+                ).toBeVisible();
+                await expect(field.getByRole("slider")).toHaveCount(0);
+                await expect(field.locator("time")).toHaveAttribute(
+                    "datetime",
+                    "2099-06-02",
+                );
+                await expect(
+                    field.locator('[aria-live="polite"]'),
+                ).toContainText(
+                    tr ? "14 MWh daha az hata" : "14 MWh less error",
+                );
+                await field.locator("summary").click();
+                const table = field.getByRole("table", {
+                    name: tr ? "Tüm günler, MWh" : "All days, MWh",
+                });
+                await expect(table.locator("tbody tr")).toHaveCount(31);
+                await expect(
+                    table
+                        .getByRole("row", { name: /^1 (Haz|Jun) 2099 / })
+                        .locator("td"),
+                ).toHaveText(["10", "68", "7", "5"]);
+                expect(await wideTo(page)).toBeLessThanOrEqual(0);
+                expect(
+                    await page
+                        .locator("main :is(td, time, b, strong)")
+                        .evaluateAll((elements) =>
+                            elements.some((element) =>
+                                getComputedStyle(
+                                    element,
+                                ).fontVariantNumeric.includes("tabular-nums"),
+                            ),
+                        ),
+                ).toBe(false);
+                const monthly = page.locator('section[data-group="yekdem"]');
+                const bars = field.getByRole("img").locator("path");
+                const stroke = (element: Element) =>
+                    getComputedStyle(element).stroke;
+                for (const [index, series] of ["model", "plan"].entries()) {
+                    const line = monthly.locator(
+                        `[data-series="${series}"] polyline`,
+                    );
+                    expect(await line.evaluate(stroke)).toBe(
+                        await bars.nth(index + 1).evaluate(stroke),
+                    );
+                }
+            }
+        });
+    } finally {
+        await context.close();
+    }
 });

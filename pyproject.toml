@@ -51,6 +51,7 @@ dev = [
     "pytest-xdist>=3.8.0",
     "pyyaml>=6.0.3",
     "ruff",
+    "types-defusedxml>=0.7.0.20261226",
     "types-openpyxl==3.1.5.20261216",
     "types-polib>=1.2.0.20261202",
     "types-psutil>=7.2.2.20261111",
@@ -84,10 +85,12 @@ line-length = 100
 "deploy/bootstrap_database.py" = "py312"
 "deploy/content_sync.py" = "py312"
 "deploy/edge_gate.py" = "py312"
+"deploy/frozen.py" = "py312"
 "deploy/host.py" = "py312"
 "deploy/host_contract.py" = "py312"
 "deploy/image_rescan.py" = "py312"
 "deploy/isolated_git.py" = "py312"
+"deploy/offsite.py" = "py312"
 "deploy/operations_events.py" = "py312"
 "deploy/operations_log.py" = "py312"
 "deploy/pin_release_images.py" = "py312"

@@ -1,43 +1,51 @@
 # Stops at low prices
 
-Below its grid fee a market-paid plant earns more standing ([PLANTS.md](../PLANTS.md)). The system
-enters tomorrow's stop as a planned outage once final prices are out.
+For [market pay](../PLANTS.md) below grid cost, standing earns more.
 
 ## Where
 
-- `src/pyracast/method_forecasts/price_stop_rule.py`, `price_stop_inputs.py`,
-  `price_stop_limits.py`, `price_stops.py` — `price_stop_calls` gives the limit and hours of any
-  day, reading meters through two days before.
-- `src/pyracast/market_rules/grid_fees.py` — the fees [of the console](publishing.md#market-rates).
-- `src/pyracast/method_forecasts/price_stop_runtime.py` — `enter_price_stops`, run by the
-  dispatcher.
-- `src/pyracast/incidents/price_calls.py`, `operations.py` — `PriceCall`,
-  `settle_price_calls`, `hide_price_calls`, `set_price_stops`.
-- `web/src/features/plant/outage/price-stops.tsx`, `price_stop_costs.py` — the folded group.
+- `src/pyracast/method_forecasts/price_stops.py` uses `price_stop_limits.py` and
+  `price_stop_rule.py` for offers and stops, with readings through D−2.
+- `price_stop_runtime.py` dispatches `enter_price_stops`.
+- `src/pyracast/incidents/price_calls.py` and `operations.py` settle calls and save choices.
+- `web/src/features/plant/outage/price-stops.tsx` shows controls and costs.
 
 ## How it works
 
-1. From complete final prices until midnight, each eligible plant is decided for tomorrow: hours
-   up to its limit with the sun above ten degrees.
-   - **The firm's own:** the price it entered (`own_limit`) goes first at any pay, in all daylight
-     hours.
-   - **Grid fee:** prices below the fee of its grid level (unknown: the lower) from the first
-     market day, even if it runs; live days before `STARTS_ON` have none.
-   - **Learned:** a higher limit, at most `highest_limit`, from hours that stood (2 % of
-     `rated_power_mw`) on two market-paid dates. Running there ends it.
-   - **Starting:** `STARTING_LIMIT` where no fee is known, until the plant runs.
-2. Each run of hours is one planned `price` record. Stops whose pay or switch ended go at once.
-3. The records reach figures, mails, workbooks and scores like a person's planned stop. No round
-   is recalculated: zeros are laid over at read time, in the plan-hour figure only those known
-   by its deadline.
-4. The Forecast shows `price_awaited` until tomorrow's prices arrive.
-5. **Past days** (`price_stop_past.py`; `PYRACAST_PRICE_STOP_PAST` empty, `measured` or `all`):
-   nightly, and before a plant's first forecast, days without a live round get the stops the
-   rule would have told (planned, `stated_at`) unless their prices or the
-   firm's choice came after the plan deadline. Hours that stood untold only teach (`ONLY_SEEN`).
-6. Where it may call without an own limit, the group names the fee and last year's loss,
-   fed-in MWh × (fee − price) as known now, and doubts the pay after ten fully read days without
-   a stop.
+From complete final prices until midnight, call tomorrow’s hours with sun above ten degrees.
+
+- **Firm.** Its `own_limit` overrides any pay across all daylight hours.
+- **Fee.** Below the [grid fee](publishing.md#market-rates) (unknown grid takes the lower)
+  even if running. Live days before `STARTS_ON` have none.
+- **Learned.** A higher limit up to `highest_limit` from standing (2% of `rated_power_mw`)
+  on two market-paid dates. Running there ends it.
+- **Starting.** Without a fee, `STARTING_LIMIT` until the plant runs.
+
+Each run becomes one planned `price` outage, withdrawn if eligibility ends.
+Apply zeros at read time without recalculation, at filing only if known then.
+Forecast shows `price_awaited` until prices arrive.
+
+`price_stop_past.py` (`PYRACAST_PRICE_STOP_PAST` empty, `measured` or `all`) fills days
+without live rounds nightly and before first forecast. Planned calls require prices and
+choice by filing. Untold stops teach only (`ONLY_SEEN`).
+
+Automatic mode shows the fee and last year's loss (fed-in MWh × fee shortfall).
+Ten fully read days running through calls prompt a pay check.
+
+## Day-ahead sales
+
+Before [close](../MARKET.md#clock), `safe_hourly_offer` prices tomorrow under confirmed market
+pay, including expired support. Sell at fee equality, strictly above firm, learned or starting
+limits. Off disables offers. Failures log once and leave forecasts intact.
+
+Only complete days supply signed lots (hourly MWh rounded half up) for copying and
+[upload](../MARKET.md#hourly-offers). Suppress uploads for aggregators or another market-paid
+plant in the workspace. Forecast flags missing grid levels for editors.
+
+`day_ahead_sales` prices live days from `OFFERS_FROM` using pre-close choices and fees.
+Recalculations follow past stops. Compare unrounded MWh against complete final prices,
+zero below minimum. Later stops retain marks only. Missing prices defer scores.
+Check `tests/test_day_ahead_offer.py`.
 
 ## Must hold
 

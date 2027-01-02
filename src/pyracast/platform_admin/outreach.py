@@ -24,10 +24,11 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.console_proof import has_console_passkey_proof
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.models import Tenant, active_workspace
 from pyracast.accounts.security import holds_passkey
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import DomainError
+from pyracast.notifications.models import UnreachableAddress
 from pyracast.outreach import departure, mailbox, offers, operations
 from pyracast.outreach.comparisons import comparable_plants, last_month_of, uses_us
 from pyracast.outreach.composition import address_source
@@ -439,6 +440,9 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         "sender": _sender(),
         "connected": mailbox.connected(),
         "refusals": MailRefusal.objects.filter(withdrawn_at__isnull=True).count(),
+        "unreachable": UnreachableAddress.objects.filter(
+            active_workspace("tenant__"), closed_at=None
+        ).count(),
     }
     return site.workspace_response(request, SECTION, _("Emails"), context)
 

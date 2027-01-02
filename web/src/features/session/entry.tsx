@@ -10,6 +10,7 @@ import {
 } from "react";
 import { keys } from "@/lib/api/keys";
 import { QueryOwner, useApiList } from "@/lib/api/query";
+import { readChosenPlant } from "@/lib/chosen-plant";
 import { appQuery, localPath, routes } from "@/lib/routes";
 import { useSessionState } from "@/lib/session-client";
 import { storedInvitation } from "@/features/workspace/workspace-invitation";
@@ -43,6 +44,10 @@ function destination(canAdmin: boolean): Target | undefined {
 }
 
 export function Entry() {
+    // A session skips the sign-up screen; the portfolio still takes the plant of this address.
+    useEffect(() => {
+        readChosenPlant();
+    }, []);
     return (
         <RequireUser>
             <EntryResolver />

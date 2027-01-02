@@ -48,6 +48,8 @@ RENDERED = {"format": "plain", "subject": "Forecast unavailable", "body": "Not p
 
 def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
     assert {entry.rows: entry.period for entry in RETENTION} == {
+        "plant_setup": timedelta(0),
+        "source_replies": timedelta(days=35),
         "sessions": timedelta(0),
         "abandoned_signups": timedelta(days=7),
         "abandoned_production_imports": timedelta(0),
@@ -61,6 +63,8 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "ended_support_visits": timedelta(days=730),
         "rendered_reminder_mail": timedelta(days=90),
         "satellite_light": timedelta(days=150),
+        "closed_unreachable_addresses": timedelta(days=90),
+        "unlisted_unreachable_addresses": timedelta(0),
     }
     assert SWEEP_BATCH == 500
 

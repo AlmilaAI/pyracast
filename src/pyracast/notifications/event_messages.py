@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
+from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
@@ -19,6 +20,7 @@ from pyracast.accounts.event_mail import (
     role_change_to_tell,
 )
 from pyracast.accounts.models import (
+    ADMINISTRATOR_MAIL,
     PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
@@ -41,6 +43,7 @@ from pyracast.notifications.first_email import (
     told_schedules,
 )
 from pyracast.notifications.first_schedule import is_first_approval
+from pyracast.notifications.formats import on_day
 from pyracast.notifications.links import (
     approval_plant_url,
     outages_url,
@@ -55,6 +58,12 @@ from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.overview import region_files_plan
 from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.regular_plan import sending_since
+from pyracast.notifications.unreachable import administrator_is_gone, untold
+from pyracast.notifications.unreachable_decisions import (
+    CardKind,
+    UnreachableCard,
+    unreachable_cards,
+)
 from pyracast.plants.method_outlook import SETTLED_RECORD_DAYS
 from pyracast.plants.models import Plant
 from pyracast.regions.models import (
@@ -154,9 +163,13 @@ def _plant_subject(
 type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
 
 UPLOAD_PRODUCTION: StepText = (
-    _(
-        "Upload your past production file. It should cover at least the last three weeks of hourly "
-        "production. A file of three months or longer also shows your past days in Comparison."
+    format_lazy(
+        _(
+            "Upload your past production file. Include at least the last {days} days of hourly "
+            "production (ideally 3 weeks). A file of three months or longer also shows your "
+            "past days in Comparison."
+        ),
+        days=SETTLED_RECORD_DAYS,
     ),
     _("Upload production file"),
     production_url,
@@ -261,9 +274,7 @@ def firm_step(region: Region, reasons: tuple[ForecastReason, ...]) -> Step | Non
 def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tuple[Step, ...]:
     if any(map(_beyond_the_reader, reasons)):
         return (
-            _open_plant(
-                region, _("No forecast can be made for this plant yet; its page says why.")
-            ),
+            _open_plant(region, _("No forecast is made for this plant now; its page says why.")),
         )
     step = firm_step(region, reasons)
     return (step,) if step else ()
@@ -272,7 +283,9 @@ def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tupl
 def _collecting(reason: ForecastReason) -> str:
     if (progress := reason.progress) is None:
         if reason.code == ForecastWaitCode.WAITING_FOR_WEATHER_DATA:
-            return str(_("Waiting for weather data at the plant's location."))
+            return str(
+                _("The forecast follows once the weather data at the plant's location is complete.")
+            )
         return ""
     if progress.meter_days < progress.required_meter_days:
         returning = _(
@@ -533,6 +546,64 @@ def _forecast_recipient_stopped(mail: OutboundMail) -> EventMessage | None:
     )
 
 
+UNREACHABLE_ENDINGS = {
+    CardKind.MEMBER: _(
+        "This person can still open your workspace. If they have left the company, remove them."
+    ),
+    CardKind.TYPED: _("If the address is no longer used, take it off the forecast list."),
+    CardKind.DOMAIN: _("No email reaches any address of this domain. Ask your IT team."),
+}
+
+
+def _unreachable_subject(cards: Sequence[UnreachableCard]) -> tuple[str, StrPromise | str]:
+    if len(cards) > 1:
+        return (
+            _("The forecast email did not reach %(count)s recipients") % {"count": len(cards)},
+            _("The receiving servers reported that these addresses do not exist."),
+        )
+    (card,) = cards
+    if card.kind == CardKind.DOMAIN:
+        return _("No email reaches %(domain)s") % {"domain": card.address}, ""
+    return str(_("The forecast email did not reach a recipient")), _(
+        "On %(day)s the receiving server reported that the address %(address)s does not exist."
+    ) % {"day": on_day(card.returned_on), "address": card.address}
+
+
+def _address_unreachable(mail: OutboundMail) -> EventMessage | None:
+    """Names every address not told of yet and keeps which ones, for the moment it has left."""
+    tenant_id = int(mail.context["subject_id"])
+    if administrator_is_gone(tenant_id):
+        return None
+    cards = unreachable_cards(tenant_id, set(untold(tenant_id).values_list("pk", flat=True)))
+    if not cards:
+        return None
+    mail.context["told"] = " ".join(str(pk) for card in cards for pk in card.entries)
+    mail.save(update_fields=["context"])
+    subject, sentence = _unreachable_subject(cards)
+    endings = [(card.address, str(UNREACHABLE_ENDINGS[card.kind])) for card in cards]
+    silent = dict.fromkeys(name for card in cards for name in card.only_reader_of)
+    others = (
+        _("Nobody receives the forecast of %(plants)s at the moment.")
+        % {"plants": ", ".join(silent)}
+        if silent
+        else _("The other recipients keep receiving the forecast.")
+    )
+    alone = len(cards) == 1
+    return EventMessage(
+        tenant_id,
+        subject,
+        sentence,
+        (
+            Step(
+                f"{endings[0][1]} {others}" if alone else others,
+                _("Open members"),
+                workspace_url(tenant_id, "members/"),
+            ),
+        ),
+        () if alone else tuple(endings),
+    )
+
+
 COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.PLANT_APPROVED: _review,
     OutboundMailKind.PLANT_REJECTED: _review,
@@ -545,16 +616,14 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.FIRST_EMAIL_STEP: _first_email_step,
     OutboundMailKind.FORECAST_RECIPIENT_STOPPED: _forecast_recipient_stopped,
     OutboundMailKind.FORECAST_STOP_CONFIRMATION: _forecast_recipient_stopped,
+    OutboundMailKind.ADDRESS_UNREACHABLE: _address_unreachable,
 }
 
 
 def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
         return mail.recipient in {user.email for user in administrators_to_ask(tenant_id)}
-    if mail.kind in (
-        OutboundMailKind.FORECAST_RECIPIENT_STOPPED,
-        OutboundMailKind.FORECAST_STOP_CONFIRMATION,
-    ):
+    if mail.kind in (*ADMINISTRATOR_MAIL, OutboundMailKind.FORECAST_STOP_CONFIRMATION):
         return True
     if mail.kind in PLANT_NOTICE_MAIL:
         if mail.recipient_user_id is None:
@@ -578,16 +647,20 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
     ).exists()
 
 
+def _workspace_of(mail: OutboundMail) -> int | None:
+    subject = int(mail.context["subject_id"])
+    if mail.kind == OutboundMailKind.ADDRESS_UNREACHABLE:
+        return subject
+    schedules = ReminderSchedule.objects.filter(pk=subject)
+    return schedules.values_list("region__tenant_id", flat=True).first()
+
+
 def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundMailError:
     """Renders the intent from the row it names, so a reported item that is gone or a
     recipient who left the workspace receives nothing."""
     recipient, language = mail.recipient, mail.language
-    if mail.kind == OutboundMailKind.FORECAST_RECIPIENT_STOPPED:
-        tenant_id = (
-            ReminderSchedule.objects.filter(pk=mail.context["subject_id"])
-            .values_list("region__tenant_id", flat=True)
-            .first()
-        )
+    if mail.kind in ADMINISTRATOR_MAIL:
+        tenant_id = _workspace_of(mail)
         if tenant_id is None:
             return OutboundMailError.SUBJECT_UNAVAILABLE
         administrator = reachable_administrators(tenant_id).first()

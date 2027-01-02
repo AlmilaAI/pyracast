@@ -86,7 +86,15 @@ const WorkspaceQuickSwitcher = dynamic(
 
 type ActivePlant = { siteId: number; plant: Plant };
 
+type Matches = {
+    tenant: number;
+    account: number;
+    revision: number;
+    choices: Map<string, number>;
+};
 const Workspace = createContext<{
+    matches?: Matches;
+    saveMatches: (value: Matches) => void;
     workspace?: { tenant: Tenant; tenantLabel: string };
     member?: Tenant;
     user: SessionUser;
@@ -111,6 +119,11 @@ export function useWorkspace() {
     };
 }
 
+export function useStationMatches() {
+    const { matches, saveMatches } = useWorkspaceContext();
+    return { matches, saveMatches };
+}
+
 export function useOptionalWorkspace() {
     return useWorkspaceContext().workspace?.tenant;
 }
@@ -126,6 +139,8 @@ export function useNavigating() {
 const NEW_WORKSPACE = "new";
 
 function switchTarget(screen: Screen, tenant: Tenant) {
+    if (screen === "settings" && tenant.plant_links && tenant.role === "admin")
+        return routes.settings(tenant.id);
     if (screen === "inbox") return routes.inbox(tenant.id);
     if (tenant.role === "admin" && (screen === "members" || screen === "trash"))
         return routes[screen](tenant.id);
@@ -271,6 +286,7 @@ function Shell({
     const refresh = useRefresh();
     const [creatingWorkspace, setCreatingWorkspace] = useState(false);
     const [switcherOpen, setSwitcherOpen] = useState(false);
+    const [matches, saveMatches] = useState<Matches>();
     const [activePlant, setActivePlant] = useState<ActivePlant | null>(null);
     const switcherOpenerRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
@@ -327,6 +343,20 @@ function Shell({
         className: active ? "active" : "",
         "aria-current": active ? ("page" as const) : undefined,
     });
+    const settingsButton = tenant && canManage && (
+        <button
+            {...entry(screen === "members" || screen === "settings")}
+            onClick={() =>
+                go(
+                    tenant.plant_links
+                        ? routes.settings(tenant.id)
+                        : routes.members(tenant.id),
+                )
+            }
+        >
+            {t(tenant.plant_links ? "settings" : "members")}
+        </button>
+    );
     return (
         <div className="shell">
             <a
@@ -452,14 +482,7 @@ function Shell({
                             {t("overview")}
                         </button>
                     )}
-                    {tenant && canManage && (
-                        <button
-                            {...entry(screen === "members")}
-                            onClick={() => go(routes.members(tenant.id))}
-                        >
-                            {t("members")}
-                        </button>
-                    )}
+                    {!tenant?.plant_links && settingsButton}
                     {tenant && (
                         <>
                             <button
@@ -490,6 +513,7 @@ function Shell({
                             )}
                         </>
                     )}
+                    {tenant?.plant_links && settingsButton}
                     {!visit && (
                         <button
                             {...entry(screen === "account")}
@@ -555,6 +579,8 @@ function Shell({
                                 user,
                                 navigating,
                                 setActivePlant,
+                                matches,
+                                saveMatches,
                             }}
                         >
                             <RecentDeletionProvider tenant={tenant?.id}>

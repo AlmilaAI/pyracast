@@ -44,6 +44,7 @@ from pyracast.notifications.recipients import (
     workspace,
 )
 from pyracast.notifications.regular_plan import next_slot
+from pyracast.notifications.unreachable_decisions import ReturnedAddress, returned_addresses
 from pyracast.plants.models import Plant, PlantRegime, PlantRegimeRow
 from pyracast.plants.plan_source import MARKET_ZONE, files_plan
 from pyracast.regions.delivery import delivery_is_on, forecasts_off_since
@@ -112,6 +113,7 @@ class ReminderDelivery:
     recipient_count: int | None
     recipients: list[str] | None
     recipient_roles: list[AddressRole] | None
+    returned: list[ReturnedAddress] | None
 
 
 @dataclass(frozen=True)
@@ -209,7 +211,11 @@ def _source_age(
 
 
 def _delivery(
-    delivery: NotificationDelivery, now: datetime, *, administrator: bool
+    delivery: NotificationDelivery,
+    now: datetime,
+    *,
+    administrator: bool,
+    returned: list[ReturnedAddress] | None,
 ) -> ReminderDelivery:
     issue = delivery.method_issue
     collected_at = (
@@ -247,6 +253,7 @@ def _delivery(
         recipient_roles=None
         if roles is None
         else [AddressRole(address, role) for address, role in roles],
+        returned=returned,
     )
 
 
@@ -357,6 +364,7 @@ def reminder_overview(
         .prefetch_related("recipient_rows")
         .order_by("-scheduled_for", "-pk")[:20]
     )
+    returned = returned_addresses(schedule.region.tenant_id, deliveries) if administrator else {}
     slot = next_slot(schedule, now) if assessment.state == ReminderState.SENDING else None
     return ReminderOverview(
         enabled=schedule.enabled,
@@ -376,7 +384,13 @@ def reminder_overview(
         addresses=addresses,
         member_set=member_set_digest(members) if administrator else None,
         deliveries=[
-            _delivery(delivery, now, administrator=administrator) for delivery in deliveries
+            _delivery(
+                delivery,
+                now,
+                administrator=administrator,
+                returned=returned.get(delivery.pk, []) if administrator else None,
+            )
+            for delivery in deliveries
         ],
         forecasts_off_since=forecasts_off_since(schedule.region, now),
         first_email=_first_email(assessment, now),

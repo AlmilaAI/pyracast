@@ -4,6 +4,7 @@ from datetime import timedelta
 from itertools import pairwise
 
 import pytest
+from django.conf import LazySettings
 from django.db import connections
 from django.test import Client
 from django.urls import URLPattern, URLResolver, get_resolver
@@ -31,8 +32,10 @@ REGION = "api/tenants/<int:tenant_id>/regions/<int:region_id>/"
 POLLED = {
     "api/tenants/": ("", 18),
     "api/tenants/<int:tenant_id>/sites/": ("", 19),
+    "api/tenants/<int:tenant_id>/links/": ("", 18),
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     "api/tenants/<int:tenant_id>/outage-acknowledgements/": ("scope=pending", 22),
+    "api/tenants/<int:tenant_id>/unreachable-addresses/": ("", 10),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}code/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 27),
@@ -121,8 +124,16 @@ def workspace(monkeypatch: pytest.MonkeyPatch) -> Workspace:
 
 
 @pytest.mark.parametrize("route", sorted(POLLED))
-def test_polled_reads_stay_within_their_statement_budget(workspace: Workspace, route: str) -> None:
+def test_polled_reads_stay_within_their_statement_budget(
+    workspace: Workspace, route: str, settings: LazySettings
+) -> None:
     query, ceiling = POLLED[route]
+    if route == "api/tenants/<int:tenant_id>/links/":
+        settings.PYRACAST_PLANT_LINKS = True
+        path = workspace.url(route, "")
+        created = workspace.client.post(path, {"action": "start"}, content_type="application/json")
+        assert created.status_code == 200
+        query = f"account={created.json()['id']}"
     if route == f"{PLANT}code/":
         propose_code(
             Member(workspace.system.member),

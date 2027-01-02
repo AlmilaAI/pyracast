@@ -505,6 +505,84 @@
                 }
             }
         },
+        "/api/installer/": {
+            "post": {
+                "operationId": "installer_create",
+                "tags": ["installer"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/InstallerInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InstallerOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/invitations/accept/": {
             "post": {
                 "operationId": "invitations_accept_create",
@@ -2688,6 +2766,293 @@
                     },
                     "404": {
                         "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/links/": {
+            "get": {
+                "operationId": "tenants_links_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "account",
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 9223372036854775807,
+                            "minimum": 1,
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConnectionsOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "tenants_links_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LinkAction"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LinkChanged"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/links/installer/": {
+            "post": {
+                "operationId": "tenants_links_installer_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ShareInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ShareOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -5605,6 +5970,16 @@
                             "type": "integer",
                             "minimum": 1
                         }
+                    },
+                    {
+                        "in": "query",
+                        "name": "offer",
+                        "schema": {
+                            "type": "string",
+                            "format": "decimal",
+                            "pattern": "^-?\\d{0,10}(?:\\.\\d{0,2})?$"
+                        },
+                        "description": "Expected minimum in TL/MWh for a day-ahead offer upload."
                     },
                     {
                         "in": "path",
@@ -11019,6 +11394,173 @@
                     }
                 }
             }
+        },
+        "/api/tenants/{tenant_id}/unreachable-addresses/": {
+            "get": {
+                "operationId": "tenants_unreachable_addresses_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnreachableAddressesOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/unreachable-addresses/{entry_id}/": {
+            "post": {
+                "operationId": "tenants_unreachable_addresses_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "entry_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UnreachableDecisionInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -12182,6 +12724,30 @@
                 },
                 "required": ["code", "message"]
             },
+            "ConnectionsOutput": {
+                "type": "object",
+                "properties": {
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LinkAccountOutput"
+                        }
+                    },
+                    "plants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LinkPlantOutput"
+                        }
+                    },
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["accounts", "hosts", "plants"]
+            },
             "CopiedFigureInput": {
                 "type": "object",
                 "properties": {
@@ -12233,6 +12799,12 @@
             "DayErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "support_loss": {
+                        "$ref": "#/components/schemas/SupportLossOutput"
+                    },
+                    "support_pending": {
+                        "type": "boolean"
+                    },
                     "compared_basis": {
                         "$ref": "#/components/schemas/ProductionBasisEnum"
                     },
@@ -12264,7 +12836,7 @@
                     "compared_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12288,7 +12860,7 @@
                     "no_forecast_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12560,6 +13132,11 @@
                 "type": "string",
                 "description": "* `MWp` - MWp\n* `kWp` - kWp"
             },
+            "DecisionEnum": {
+                "enum": ["works", "unlist"],
+                "type": "string",
+                "description": "* `works` - works\n* `unlist` - unlist"
+            },
             "DispatcherPhaseEnum": {
                 "enum": [
                     "method",
@@ -12763,6 +13340,12 @@
             "ErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "support_loss": {
+                        "$ref": "#/components/schemas/SupportLossOutput"
+                    },
+                    "support_pending": {
+                        "type": "boolean"
+                    },
                     "compared_basis": {
                         "$ref": "#/components/schemas/ProductionBasisEnum"
                     },
@@ -12815,6 +13398,9 @@
                     "rates_missing_all": {
                         "type": "boolean"
                     },
+                    "kupst_plan": {
+                        "$ref": "#/components/schemas/KupstPlanEnum"
+                    },
                     "plan_mode": {
                         "$ref": "#/components/schemas/PlanModeEnum"
                     },
@@ -12833,7 +13419,7 @@
                     "compared_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12863,7 +13449,7 @@
                     "no_forecast_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12897,6 +13483,12 @@
                     },
                     "has_fixed_support": {
                         "type": "boolean"
+                    },
+                    "support_billing": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
                     },
                     "compared_plan_imbalance_open": {
                         "type": "boolean"
@@ -12976,13 +13568,44 @@
                 "type": "object",
                 "properties": {
                     "imbalance_tl": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                     },
                     "kupst_tl": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                     }
                 },
                 "required": ["imbalance_tl", "kupst_tl"]
+            },
+            "ErrorCostPlanOutput": {
+                "type": "object",
+                "properties": {
+                    "imbalance_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "kupst_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "imbalance_hours": {
+                        "type": "integer"
+                    },
+                    "kupst_hours": {
+                        "type": "integer"
+                    },
+                    "kupst_lower_bound": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "imbalance_hours",
+                    "imbalance_tl",
+                    "kupst_hours",
+                    "kupst_lower_bound",
+                    "kupst_tl"
+                ]
             },
             "FaultSurchargeSegmentOutput": {
                 "type": "object",
@@ -13949,6 +14572,41 @@
                 "type": "string",
                 "description": "* `fresh` - Fresh\n* `stale` - Stale\n* `missing` - Missing\n* `archived` - Archived"
             },
+            "GrantedPlantOutput": {
+                "type": "object",
+                "properties": {
+                    "site": {
+                        "type": "integer"
+                    },
+                    "plant": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "station": {
+                        "type": "string"
+                    },
+                    "missing": {
+                        "type": "boolean"
+                    },
+                    "link": {
+                        "$ref": "#/components/schemas/LinkOutput"
+                    }
+                },
+                "required": [
+                    "code",
+                    "link",
+                    "missing",
+                    "name",
+                    "plant",
+                    "site",
+                    "station"
+                ]
+            },
             "GridLevelEnum": {
                 "enum": ["transmission", "distribution"],
                 "type": "string",
@@ -13979,6 +14637,14 @@
             "HourErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "support_loss": {
+                        "$ref": "#/components/schemas/SupportLossOutput"
+                    },
+                    "final_plan_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "start": {
                         "type": "string",
                         "format": "date-time"
@@ -14099,6 +14765,44 @@
                 ],
                 "type": "string",
                 "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
+            },
+            "HourlyOfferOutput": {
+                "type": "object",
+                "properties": {
+                    "upload": {
+                        "type": "boolean"
+                    },
+                    "grid_unknown": {
+                        "type": "boolean"
+                    },
+                    "minimum": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "levels": {
+                        "type": "array",
+                        "items": {
+                            "type": "number",
+                            "format": "double"
+                        }
+                    },
+                    "lots": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                },
+                "required": [
+                    "grid_unknown",
+                    "levels",
+                    "lots",
+                    "minimum",
+                    "upload"
+                ]
             },
             "ImportAnswersInput": {
                 "type": "object",
@@ -15022,6 +15726,80 @@
                     "title"
                 ]
             },
+            "InstallerInput": {
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "host": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": ["token"]
+            },
+            "InstallerOutput": {
+                "type": "object",
+                "properties": {
+                    "firm": {
+                        "type": "string"
+                    },
+                    "expires": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "phase": {
+                        "$ref": "#/components/schemas/InstallerOutputPhaseEnum"
+                    },
+                    "site": {
+                        "type": "string"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "failure": {
+                        "type": "string"
+                    },
+                    "host": {
+                        "type": "string"
+                    },
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["expires", "firm", "phase", "revision"]
+            },
+            "InstallerOutputPhaseEnum": {
+                "enum": [
+                    "guide",
+                    "repair",
+                    "checking",
+                    "silent",
+                    "inspected",
+                    "done"
+                ],
+                "type": "string",
+                "description": "* `guide` - guide\n* `repair` - repair\n* `checking` - checking\n* `silent` - silent\n* `inspected` - inspected\n* `done` - done"
+            },
             "InvitationAcceptanceOutput": {
                 "type": "object",
                 "properties": {
@@ -15303,6 +16081,11 @@
                     "site_equipment"
                 ]
             },
+            "KupstPlanEnum": {
+                "enum": ["first", "last"],
+                "type": "string",
+                "description": "* `first` - first\n* `last` - last"
+            },
             "LanguageEnum": {
                 "enum": ["en", "tr"],
                 "type": "string",
@@ -15349,6 +16132,199 @@
                 "enum": ["export_limit", "inverter_capacity"],
                 "type": "string",
                 "description": "* `export_limit` - export_limit\n* `inverter_capacity` - inverter_capacity"
+            },
+            "LinkAccountOutput": {
+                "type": "object",
+                "properties": {
+                    "list_expired": {
+                        "type": "boolean"
+                    },
+                    "installer_delivery": {
+                        "type": "string"
+                    },
+                    "installer_until": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "installer_site": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "phase": {
+                        "$ref": "#/components/schemas/LinkAccountOutputPhaseEnum"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "step": {
+                        "type": "integer"
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "failure": {
+                        "type": "string"
+                    },
+                    "owned": {
+                        "type": "boolean"
+                    },
+                    "host": {
+                        "type": "string"
+                    },
+                    "next_attempt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "plants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/GrantedPlantOutput"
+                        }
+                    },
+                    "stations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StationOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "deadline",
+                    "failure",
+                    "id",
+                    "next_attempt",
+                    "owned",
+                    "phase",
+                    "plants",
+                    "revision",
+                    "stations",
+                    "step"
+                ]
+            },
+            "LinkAccountOutputPhaseEnum": {
+                "enum": ["guide", "checking", "choose", "active", "reconnect"],
+                "type": "string",
+                "description": "* `guide` - guide\n* `checking` - checking\n* `choose` - choose\n* `active` - active\n* `reconnect` - reconnect"
+            },
+            "LinkAction": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "action": {
+                        "$ref": "#/components/schemas/LinkActionActionEnum"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "station": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "choices": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MatchedStation"
+                        }
+                    },
+                    "step": {
+                        "type": "integer",
+                        "maximum": 4,
+                        "minimum": 1
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "host": {
+                        "type": "string",
+                        "maxLength": 128
+                    }
+                },
+                "required": ["action"]
+            },
+            "LinkActionActionEnum": {
+                "enum": [
+                    "start",
+                    "guide",
+                    "check",
+                    "choose",
+                    "extend",
+                    "retry",
+                    "replace",
+                    "remove",
+                    "unlink",
+                    "cancel"
+                ],
+                "type": "string",
+                "description": "* `start` - start\n* `guide` - guide\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove\n* `unlink` - unlink\n* `cancel` - cancel"
+            },
+            "LinkChanged": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    }
+                },
+                "required": ["id"]
+            },
+            "LinkOutput": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/PlantLinkStateEnum"
+                    },
+                    "last": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    }
+                },
+                "required": ["account", "deadline", "last", "state"]
+            },
+            "LinkPlantOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "capacity_kwp": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "restricted": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["capacity_kwp", "id", "name", "restricted"]
             },
             "ListedPriceStopsOutput": {
                 "type": "object",
@@ -15616,6 +16592,22 @@
                     }
                 },
                 "required": ["code", "registered_name"]
+            },
+            "MatchedStation": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "plant": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    }
+                },
+                "required": ["code", "plant"]
             },
             "MeasurementBasisEnum": {
                 "enum": ["net_export", "ac_generation"],
@@ -17013,6 +18005,7 @@
                 "enum": [
                     "forecast_not_available",
                     "invalid_forecast_data",
+                    "missing_price",
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
                     "forecast_update_failed",
@@ -17020,7 +18013,7 @@
                     "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `missing_price` - Missing Price\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",
@@ -17078,6 +18071,11 @@
                     "price_stop": {
                         "type": "boolean",
                         "description": "Low prices are the only recorded outage of the hour."
+                    },
+                    "rejected_price": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "Final PTF below the offer minimum in TL/MWh."
                     },
                     "zero_price": {
                         "type": "boolean",
@@ -17692,6 +18690,9 @@
                         ],
                         "nullable": true
                     },
+                    "offer": {
+                        "$ref": "#/components/schemas/HourlyOfferOutput"
+                    },
                     "kgup_eligible": {
                         "type": "boolean",
                         "default": false
@@ -17969,6 +18970,18 @@
                         "$ref": "#/components/schemas/PlantResultConfigurationOutput"
                     }
                 }
+            },
+            "PlantLinkStateEnum": {
+                "enum": [
+                    "lost",
+                    "denied",
+                    "silent",
+                    "delayed",
+                    "waiting",
+                    "latest"
+                ],
+                "type": "string",
+                "description": "* `lost` - lost\n* `denied` - denied\n* `silent` - silent\n* `delayed` - delayed\n* `waiting` - waiting\n* `latest` - latest"
             },
             "PlantOutput": {
                 "type": "object",
@@ -20078,6 +21091,26 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "support_price": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 1000000,
+                        "minimum": -1000000,
+                        "exclusiveMaximum": true,
+                        "exclusiveMinimum": true,
+                        "nullable": true
+                    },
+                    "support_price_unit": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportPriceUnitEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "purchase_start": {
                         "type": "string",
                         "format": "date",
@@ -20165,6 +21198,22 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "support_price": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "support_price_unit": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportPriceUnitEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "purchase_start": {
                         "type": "string",
                         "format": "date",
@@ -20215,6 +21264,8 @@
                     "seller",
                     "seller_other",
                     "state",
+                    "support_price",
+                    "support_price_unit",
                     "warnings"
                 ]
             },
@@ -20613,6 +21664,13 @@
                             "$ref": "#/components/schemas/AddressRoleOutput"
                         },
                         "nullable": true
+                    },
+                    "returned": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ReturnedAddressOutput"
+                        },
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -20626,6 +21684,7 @@
                     "recipient_count",
                     "recipient_roles",
                     "recipients",
+                    "returned",
                     "scheduled_for",
                     "sent_at",
                     "source_age_seconds",
@@ -21236,6 +22295,24 @@
                 },
                 "required": ["figure_stamp", "trial"]
             },
+            "ReturnKindEnum": {
+                "enum": ["gone", "refused", "full"],
+                "type": "string",
+                "description": "* `gone` - No such mailbox\n* `refused` - The server refused our email\n* `full` - The mailbox is full or slow"
+            },
+            "ReturnedAddressOutput": {
+                "type": "object",
+                "properties": {
+                    "address": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/ReturnKindEnum"
+                    }
+                },
+                "required": ["address", "kind"]
+            },
             "RevertIntervalOutput": {
                 "type": "object",
                 "properties": {
@@ -21591,6 +22668,47 @@
                     "username"
                 ]
             },
+            "ShareInput": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "site": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "withdraw": {
+                        "type": "boolean"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    }
+                },
+                "required": ["account", "revision"]
+            },
+            "ShareOutput": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string"
+                    },
+                    "expires": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
             "ShownAddressOutput": {
                 "type": "object",
                 "properties": {
@@ -21617,6 +22735,28 @@
                 "enum": ["none", "storage", "other_generation", "both"],
                 "type": "string",
                 "description": "* `none` - No\n* `storage` - A battery\n* `other_generation` - Other generation\n* `both` - Both"
+            },
+            "SiteLinkOutput": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/PlantLinkStateEnum"
+                    },
+                    "last": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    }
+                },
+                "required": ["account", "deadline", "last", "state"]
             },
             "SiteOutput": {
                 "type": "object",
@@ -21700,6 +22840,14 @@
                                 "$ref": "#/components/schemas/NullEnum"
                             }
                         ]
+                    },
+                    "link": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/SiteLinkOutput"
+                            }
+                        ],
+                        "nullable": true
                     },
                     "reminder": {
                         "allOf": [
@@ -22079,6 +23227,46 @@
                 },
                 "required": ["inverter_station_count"]
             },
+            "StationLocation": {
+                "type": "object",
+                "properties": {
+                    "latitude": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": ["latitude", "longitude"]
+            },
+            "StationOutput": {
+                "type": "object",
+                "properties": {
+                    "location": {
+                        "$ref": "#/components/schemas/StationLocation"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "capacity_kwp": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "proposal": {
+                        "type": "integer",
+                        "nullable": true
+                    }
+                },
+                "required": ["capacity_kwp", "code", "name", "proposal"]
+            },
             "StillOpenInput": {
                 "type": "object",
                 "properties": {
@@ -22385,6 +23573,82 @@
                 },
                 "required": ["editing"]
             },
+            "SupportLossOutput": {
+                "type": "object",
+                "properties": {
+                    "total_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "priced_hours": {
+                        "type": "integer"
+                    },
+                    "plan_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "forecast_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "difference_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "hours": {
+                        "type": "integer"
+                    },
+                    "plan_only_hours": {
+                        "type": "integer"
+                    },
+                    "plan_only_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "plan_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "candidate_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_bound": {
+                        "type": "boolean"
+                    },
+                    "provisional": {
+                        "type": "boolean"
+                    },
+                    "not_calculated_by_reason": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "required": [
+                    "candidate_mwh",
+                    "difference_tl",
+                    "forecast_tl",
+                    "hours",
+                    "lower_bound",
+                    "not_calculated_by_reason",
+                    "plan_mwh",
+                    "plan_only_hours",
+                    "plan_only_tl",
+                    "plan_tl",
+                    "priced_hours",
+                    "provisional",
+                    "total_tl"
+                ]
+            },
+            "SupportPriceUnitEnum": {
+                "enum": ["us_cent_kwh", "tl_mwh"],
+                "type": "string",
+                "description": "* `us_cent_kwh` - US cents/kWh\n* `tl_mwh` - TL/MWh"
+            },
             "TenantInput": {
                 "type": "object",
                 "properties": {
@@ -22413,6 +23677,9 @@
                             }
                         ],
                         "readOnly": true
+                    },
+                    "plant_links": {
+                        "type": "boolean"
                     },
                     "pending_review_count": {
                         "type": "integer",
@@ -22553,6 +23820,92 @@
                 "enum": ["MWh", "kWh"],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh"
+            },
+            "UnreachableAddressesOutput": {
+                "type": "object",
+                "properties": {
+                    "addresses": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/UnreachableCardOutput"
+                        }
+                    }
+                },
+                "required": ["addresses"]
+            },
+            "UnreachableCardOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/UnreachableCardOutputKindEnum"
+                    },
+                    "address": {
+                        "type": "string"
+                    },
+                    "came_back": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/UnreachableStateEnum"
+                    },
+                    "returned_on": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "user_id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "changed_to": {
+                        "type": "string"
+                    },
+                    "mailed": {
+                        "type": "boolean"
+                    },
+                    "only_reader_of": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": [
+                    "address",
+                    "came_back",
+                    "changed_to",
+                    "id",
+                    "kind",
+                    "mailed",
+                    "only_reader_of",
+                    "returned_on",
+                    "state",
+                    "user_id"
+                ]
+            },
+            "UnreachableCardOutputKindEnum": {
+                "enum": ["member", "typed", "domain"],
+                "type": "string",
+                "description": "* `member` - member\n* `typed` - typed\n* `domain` - domain"
+            },
+            "UnreachableDecisionInput": {
+                "type": "object",
+                "properties": {
+                    "decision": {
+                        "$ref": "#/components/schemas/DecisionEnum"
+                    }
+                },
+                "required": ["decision"]
+            },
+            "UnreachableStateEnum": {
+                "enum": ["told", "paused", "domain", "refused"],
+                "type": "string",
+                "description": "* `told` - Told\n* `paused` - Paused\n* `domain` - Whole domain\n* `refused` - Refused"
             },
             "UserOutput": {
                 "type": "object",

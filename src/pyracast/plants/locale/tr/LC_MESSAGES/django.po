@@ -32,6 +32,12 @@ msgstr[1] "%(days)d gün"
 msgid "%(days)d of %(requested)d days"
 msgstr "%(days)d/%(requested)d gün"
 
+#, python-format
+msgid "%(days)s day of production"
+msgid_plural "%(days)s days of production"
+msgstr[0] "%(days)s günlük üretimle"
+msgstr[1] "%(days)s günlük üretimle"
+
 msgid ""
 "%(from_day)s–%(to_day)s: with %(count)d or more fault entries, deviation "
 "charge rises by %(percent)d%%"
@@ -100,6 +106,12 @@ msgstr "AC bağlı"
 
 msgid "About"
 msgstr "Bilgi"
+
+msgid "Above last KGÜP · price unknown (MWh)"
+msgstr "Son KGÜP üstünde · fiyatı bilinmeyen (MWh)"
+
+msgid "Above last KGÜP · priced (MWh)"
+msgstr "Son KGÜP üstünde · tutarı hesaplanan (MWh)"
 
 msgid "Absolute difference from production in every 15 minutes"
 msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
@@ -211,6 +223,9 @@ msgid ""
 msgstr ""
 "Lisanslı bir santral için Santralin kendi şirketi, Toplayıcı veya Diğer "
 "seçeneğini seçin."
+
+msgid "Choose the unit of the price."
+msgstr "Fiyatın birimini seçin."
 
 msgid "Choose today or an earlier day."
 msgstr "Bugünü veya daha önceki bir günü seçin."
@@ -370,6 +385,10 @@ msgstr ""
 "Geçmiş bir bildirim saati girin. Saat, teslimat gününün başlangıcını "
 "geçemez."
 
+#, python-format
+msgid "Enter a price between %(low)s and %(high)s %(unit)s."
+msgstr "%(low)s ile %(high)s %(unit)s arasında bir fiyat girin."
+
 msgid "Enter a valid array override."
 msgstr "Geçerli bir dizi düzeltmesi girin."
 
@@ -442,6 +461,9 @@ msgstr "Belge kaydedildi."
 msgid "Evidence type"
 msgstr "Belge türü"
 
+msgid "Exchange rate pending"
+msgstr "Kur bekleniyor"
+
 msgid "Export limit (%(unit)s)"
 msgstr "Şebekeye veriş sınırı (%(unit)s)"
 
@@ -459,6 +481,18 @@ msgstr "Arıza bildirimleri"
 
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
+
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
+
+msgid "First KGÜP (%(unit)s)"
+msgstr "İlk KGÜP (%(unit)s)"
+
+msgid "First KGÜP was used in place of actual sales."
+msgstr "Satış yerine ilk KGÜP kullanıldı."
+
+msgid "First plans are not published for this period."
+msgstr "Bu dönem için ilk plan yayımlanmıyor."
 
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
@@ -493,9 +527,6 @@ msgstr "Tahmin durumu"
 
 msgid "Forecast time"
 msgstr "Tahmin saati"
-
-msgid "Forecast update failed."
-msgstr "Tahmin güncellenemedi."
 
 msgid "Freestanding"
 msgstr "Açık raf"
@@ -567,6 +598,9 @@ msgstr ""
 msgid "Imbalance difference (TL)"
 msgstr "Dengesizlik farkı (TL)"
 
+msgid "Imbalance hours"
+msgstr "Dengesizlik saati"
+
 msgctxt "workbook sheet"
 msgid "Import table"
 msgstr "İçe aktarma tablosu"
@@ -634,9 +668,6 @@ msgstr ""
 "Sahada enerji depolama (batarya) ya da başka üretim (rüzgâr, kojenerasyon) "
 "var mı?"
 
-msgid "KGÜP (%(unit)s)"
-msgstr "KGÜP (%(unit)s)"
-
 msgid "KGÜP (production plan)"
 msgstr "KGÜP"
 
@@ -655,9 +686,6 @@ msgstr "KGÜP, %(days)d günün %(copied)d gününde yuvarlanmış tahminle ayn�
 msgid "KGÜP matches the rounded forecast on the only day compared."
 msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış tahminle aynı."
 
-msgid "KGÜP was used in place of actual sales."
-msgstr "Satış yerine KGÜP kullanıldı."
-
 msgid "Known forecast subtotal (MWh)"
 msgstr "Bilinen tahmin ara toplamı (MWh)"
 
@@ -672,6 +700,21 @@ msgstr "Bilinen kesinti kaybı ara toplamı (MWh)"
 
 msgid "KÜPST difference (TL)"
 msgstr "KÜPST farkı (TL)"
+
+msgid "KÜPST hours"
+msgstr "KÜPST saati"
+
+msgid "KÜPST plan"
+msgstr "KÜPST hesabındaki plan"
+
+msgid "Last KGÜP"
+msgstr "Son KGÜP"
+
+msgid "Last KGÜP (%(unit)s)"
+msgstr "Son KGÜP (%(unit)s)"
+
+msgid "Last KGÜP missing"
+msgstr "Son KGÜP eksik"
 
 msgid "Latest forecast issued"
 msgstr "Son tahmin zamanı"
@@ -712,6 +755,39 @@ msgstr "Lisanslı"
 
 msgid "Lost support is not calculated."
 msgstr "Destek kaybı hesaplanmadı."
+
+msgid "Lost support · basis"
+msgstr "Kaybedilen destek · hesaplama"
+
+msgid "Lost support · billed to"
+msgstr "Kaybedilen destek · muhatap"
+
+msgid "Lost support · difference (TL)"
+msgstr "Kaybedilen destek · fark (TL)"
+
+msgid "Lost support · forecast (TL)"
+msgstr "Kaybedilen destek · tahmin (TL)"
+
+msgid "Lost support · hours"
+msgstr "Kaybedilen destek · saat"
+
+msgid "Lost support · hours not calculated"
+msgstr "Kaybedilen destek · hesaplanmayan saatler"
+
+msgid "Lost support · last KGÜP (TL)"
+msgstr "Kaybedilen destek · son KGÜP (TL)"
+
+msgid "Lost support · plan only (TL)"
+msgstr "Kaybedilen destek · yalnız plan (TL)"
+
+msgid "Lost support · plan-only hours"
+msgstr "Kaybedilen destek · yalnız plan olan saatler"
+
+msgid "Lost support · priced hours"
+msgstr "Kaybedilen destek · hesaplanan saatler"
+
+msgid "Lost support · total (TL)"
+msgstr "Kaybedilen destek · toplam (TL)"
 
 msgid "Machine or robot"
 msgstr "Makine veya robot"
@@ -759,6 +835,9 @@ msgstr "Birden fazla"
 msgid "Multiple arrays"
 msgstr "Çoklu dizi"
 
+msgid "Multiple units, plan charge shown as at least this amount."
+msgstr "Birden fazla ünite için planın sapma bedeli en az bu tutardır."
+
 msgid "Natural melting or sliding only"
 msgstr "Yalnızca doğal erime veya kayma"
 
@@ -781,11 +860,17 @@ msgstr "Kesinti yok"
 msgid "No production"
 msgstr "Üretim yok"
 
+msgid "No-forecast KÜPST hours"
+msgstr "Tahminsiz KÜPST saati"
+
 msgid "No-forecast hours"
 msgstr "Tahmini olmayan saatler"
 
 msgid "No-forecast imbalance"
 msgstr "Tahminsiz saatlerin dengesizliği"
+
+msgid "No-forecast imbalance hours"
+msgstr "Tahminsiz dengesizlik saati"
 
 msgid "No-forecast plan KÜPST (TL)"
 msgstr "Tahminsiz plan KÜPST (TL)"
@@ -935,9 +1020,6 @@ msgstr ""
 msgid "Past forecasts include recorded outages."
 msgstr "Geçmiş günlerin tahminleri kayıtlı kesintileri içerir."
 
-msgid "Per-plant plans are not published for this period."
-msgstr "Bu dönem için plan yayımlanmıyor."
-
 msgid "Plain"
 msgstr "Yalın"
 
@@ -1029,6 +1111,9 @@ msgstr "Hazırlandığı gün"
 
 msgid "Previous forecast"
 msgstr "Önceki tahmin"
+
+msgid "Previous forecast · Update not completed"
+msgstr "Önceki tahmin · Güncelleme tamamlanamadı"
 
 msgid "Price pending"
 msgstr "Fiyat bekleniyor"
@@ -1146,6 +1231,9 @@ msgstr "Şimdiye kadar"
 msgid "Something else"
 msgstr "Başka"
 
+msgid "Source of the support price"
+msgstr "Destek fiyatının kaynağı"
+
 msgid "South"
 msgstr "Güney"
 
@@ -1186,6 +1274,9 @@ msgstr "Sahada depolama veya başka üretim desteklenmiyor"
 msgid "Submission saved"
 msgstr "Başvuru kaydedildi"
 
+msgid "Support price missing"
+msgstr "Destek fiyatı eksik"
+
 msgid "Support scheme"
 msgstr "Destek mekanizması"
 
@@ -1195,8 +1286,14 @@ msgstr "Fazla"
 msgid "System direction"
 msgstr "Sistem yönü"
 
+msgid "System direction missing"
+msgstr "Sistem yönü eksik"
+
 msgid "System usage agreement"
 msgstr "Sistem kullanım anlaşması"
+
+msgid "TL/MWh"
+msgstr "TL/MWh"
 
 msgid "Technical assumptions for this mounting are maintained by Pyracast."
 msgstr "Bu kurulum için teknik varsayımlar Pyracast tarafından yönetilir."
@@ -1207,6 +1304,9 @@ msgstr "Geçici AC güç sınırı (MW)"
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
 
+msgid "The forecast update was not completed."
+msgstr "Tahmin güncellemesi tamamlanamadı."
+
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
 "capacity. Write to us so that we can record the inverter capacity of that "
@@ -1215,6 +1315,9 @@ msgstr ""
 "%(date)s tarihinden itibaren geçerli panel gücü veya şebekeye veriş sınırı "
 "bu inverter gücünün altında. O dönemin inverter gücünü kaydetmemiz için bize"
 " yazın."
+
+msgid "The plant has no YEKDEM or YEKA support recorded on this day."
+msgstr "Bu günde santral için kayıtlı YEKDEM veya YEKA desteği yok."
 
 msgid "The plant's own company"
 msgstr "Santralin kendi şirketi"
@@ -1256,6 +1359,9 @@ msgstr "Bu alan yalnızca lisanssız bir santral için geçerlidir."
 msgid "This field applies only when seller is Other."
 msgstr "Bu alan yalnızca satıcı Diğer seçildiğinde geçerlidir."
 
+msgid "This field applies only while YEKDEM or YEKA support runs."
+msgstr "Bu alan yalnızca YEKDEM veya YEKA desteği sürerken geçerlidir."
+
 msgid "This plant does not file a production plan for this day."
 msgstr "Bu santral için seçilen gün üretim planı bildirimi yapılmıyor."
 
@@ -1295,6 +1401,9 @@ msgstr "İletim"
 
 msgid "Türkiye time (UTC+3)"
 msgstr "Türkiye saati (UTC+3)"
+
+msgid "US cents/kWh"
+msgstr "ABD cent/kWh"
 
 msgid "Unknown"
 msgstr "Bilinmiyor"

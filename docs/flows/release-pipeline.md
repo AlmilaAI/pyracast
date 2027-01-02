@@ -1,48 +1,53 @@
 # From main to production
 
-Deploying landed `main` commits to production by verified digest. Landing itself lives in
-[developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request); operator
-recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
-
-## Where
-
-- `.github/workflows/release.yml`, `.github/scripts/support_image.cjs` — release trigger,
-  batching and support-image reuse.
-- `deploy/release_authorization.py`, `deploy/release_scope.py` (`ALLOWLIST`) — CI proof
-  verification and unshipped-path skip rules.
-- `deploy/install-release.sh`, `deploy/release_record.py` (`admit`), `deploy/release_unit.py`,
-  `deploy/bootstrap.sql` — installer, admission gate, systemd unit and DB bootstrap.
+[Landing](developer-quality-gate.md#landing-a-pull-request) · [Operations](../DEPLOYMENT.md#operations-and-recovery)
 
 ## How it works
 
-1. CI builds and scans images uncached named by git tree (reusing unchanged `gateway`,
-   `postgres` and `rabbitmq` support images from recent Release runs via `support_image.cjs`).
-   Every landing on `main` triggers Release (batching overlapping landings to newest `main`;
-   unshipped-only commits in `ALLOWLIST` skip unless dispatched).
-2. Before cloud credentials exist, `release_authorization.py` verifies CI passed that exact
-   tree (queue run, reused PR run, or CI dispatch on `main` — never by artifact name, which
-   forks can forge; `prove_landing` enforces the same for Sonar on `main`).
-3. `deploy/release_record.py` (`admit`) gates installation under the release lock: `0`
-   admitted, `1` run-record write failed, `2` refused (interrupted restore or downgrade), `3`
-   held by `/var/lib/pyracast/release-blocked` (trigger/retry dependent), `4` overtaken by a
-   newer/serving commit. Light releases (unchanged healthy support images, no migration/unit/
-   runtime-password change) swap `api`/`web` while the gateway briefly holds traffic; full
-   releases open maintenance and dump the database.
-4. Normal upgrades run preflight before maintenance. A failure before `migrate` (or before a
-   light release becomes `current`) restarts the previous release only when no prior blocked
-   marker or recovery record prevents it; a failure after `migrate` and before promotion
-   leaves the site stopped for an operator
-   ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); a failure
-   after `current` is promoted leaves the new release serving under the marker while
-   `deploy/release_recovery.py` finishes promotion (operator-opened maintenance is never
-   cleared automatically).
+1. `.github/workflows/release.yml` batches landings on `main`. Unshipped-only changes
+   (`deploy/release_scope.py` allowlist) require dispatch. CI builds and scans tree-tagged
+   images, reusing unchanged gateway, PostgreSQL and broker images via
+   `.github/scripts/support_image.cjs`.
+2. Before cloud authentication, `deploy/release_authorization.py` checks exact-tree CI
+   (queue, reused PR or dispatch). Artifact names can be forged. `prove_landing` checks Sonar.
+3. Under the release lock, `deploy/release_record.py` admits (0), fails recording (1),
+   refuses (2), holds (3), skips superseded runs (4) or defers to recovery (75).
+   `deploy/install-release.sh` preflights before maintenance. Healthy unchanged support
+   containers, units, schema and runtime passwords allow a light API/web swap behind held requests.
+4. Check disk space before closing. Keep public pages open. Drain writers, migrate,
+   publish market files and verify HTTP health before reopening.
+5. With `deploy/frozen.py` already serving, unchanged PostgreSQL and broker images, spare
+   capacity and fresh maintenance, sync the original OID and releases in
+   `/var/lib/pyracast/frozen.json`. Rename the original to `pyracast_before` (socket only).
+   Migrate a [FILE_COPY](https://www.postgresql.org/docs/19/sql-createdatabase.html)
+   clone after reapplying database settings and grants. Keep API probes read-only behind
+   maintenance. Before promoting `current`, recovery stops writers and atomically renames
+   the original back. After promotion it finishes startup and never rewinds. Opening moves
+   the record to `frozen-backup.json`. A forward fix can replace a broken worker release.
+   Until verification, subsequent full releases use the archive path. Every ten minutes
+   outside maintenance, `pyracast-frozen.timer` retries outstanding work without the release
+   lock. Verify upload and [restored counts](../DATABASE.md#roles-retention-and-recovery)
+   before dropping the original.
+6. Otherwise sync, upload and verify the drained archive before migration (a held session
+   retains its proven archive). Failures before migration or light promotion can resume
+   unchanged data. Interrupted migrations stay [blocked](../DEPLOYMENT.md#a-release-that-fails-during-maintenance).
+   Live restores remain transactional.
+
+## Orphan recovery
+
+After `unregistered_database`, use [maintenance](../DEPLOYMENT.md#a-release-that-fails-during-maintenance).
+Quiesce releases and backups, hold the marker and stop writers. Verify a backup.
+Record table counts, `SHOW data_directory` and `SELECT oid,datname FROM pg_database`.
+After crash recovery, confirm the interrupted copy's numeric `base` directory has no matching
+OID. Stop PostgreSQL cleanly. Move only that directory outside PGDATA on the same disk.
+Restart, compare counts and check readiness before deleting the quarantine. If uncertain, stop.
 
 ## Must hold
 
-- **No silent rollbacks or stale artifacts:** `admit` refuses going backward against serving
+- **Ancestry:** `admit` refuses going backward against serving
   or failed commits. If images expired or a commit lacks proof, **dispatch CI on `main`, then
   Release**. Renaming a CI job checked by `release_authorization.py` breaks releases.
-- **Retry and stop discipline:** transient unit/lock failures exit `75` and retry once (refused
+- **Retries:** transient unit/lock failures exit `75` and retry once (refused
   if `/var/lib/pyracast/release-run` records a reset withdrawal). Always stop release units
   with `systemctl stop`, never `SIGKILL` (a migration outliving a killed client keeps its lock).
 - **Gateway mounts:** Traefik mounts `/opt/pyracast/gateway-files/<content hash>` (never
@@ -51,7 +56,6 @@ recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
   bounds lock waits, rejects unknown ledger migrations even in `--plan`, and forbids
   `COMMIT`/`ROLLBACK` in atomic `RunSQL`. Non-atomic migrations must be idempotent (pinned by
   test). Extensions live in idempotent `deploy/bootstrap.sql`; model regeneration rules live
-  in [ARCHITECTURE.md](../ARCHITECTURE.md#database).
+  in [DATABASE.md](../DATABASE.md).
 - **Public probe & recovery:** with `PYRACAST_PUBLIC_ORIGIN` set, a failed probe fails
-  `deploy` without a marker. The recovery timer restarts `current` only when no DB change or
-  broker-image switch occurred.
+  `deploy` without a marker. Recovery respects operator markers and refuses broker downgrades.

@@ -5,7 +5,8 @@ Write code, documents and commits in English; explain progress and decisions to 
 ## Start here
 
 - [docs/README.md](docs/README.md) indexes all guides; read only what your change touches.
-- Read `docs/IRRADIANCE.md` (provider/reference data), `docs/FORECAST_METHOD.md` (forecast calculations) and `docs/MARKET.md` + `docs/PLANTS.md` (market hours, plans, money, mails — research and record missing rules there first).
+- Database rules, migrations and review: [docs/DATABASE.md](docs/DATABASE.md).
+- Read `docs/IRRADIANCE.md` (provider/reference data), `docs/FORECAST_METHOD.md` (forecasts) and `docs/MARKET.md` + `docs/PLANTS.md` (market hours, plans, money, mails — research and record missing rules first).
 - Verification and test rules: `.agents/skills/verify/SKILL.md` and `.agents/skills/writing-tests/SKILL.md`.
 
 ## Engineering
@@ -17,7 +18,7 @@ Write code, documents and commits in English; explain progress and decisions to 
 - Keep views thin (access, validation, serialization); put reusable selection and preparation policies in typed application functions.
 - Frontend components own one workflow; group co-changing state, use discriminated unions for mutually exclusive async states and derive values.
 - CI runs on Ubuntu (production); do not infer OS or live-provider support from mocks or metadata.
-- User-facing copy (screen, mail, file, legal page) must help readers decide/act or satisfy law; omit what layout/names say, internals and unoffered features.
+- User-facing copy (screen, mail, file, legal page) must help readers decide/act or satisfy law and show our proven strengths; omit what layout/names say, internals, unoffered features and unasked doubts about our work.
 - Comment only non-obvious contracts, units, limits or hazards, and our own business decisions: the rule and why, in at most three lines, where someone would change it. No narrative comments, boilerplate docstrings or commented-out code.
 
 ## Documentation
@@ -34,7 +35,7 @@ Write code, documents and commits in English; explain progress and decisions to 
 - Work on `pr/*` branches; remove temporary branches locally and remotely after landing. Pushing outside `pr/*`, merging, queuing or dispatching workflows from an agent shell requires `PYRACAST_ORCHESTRATOR_PUSH=1`.
 - Commit subjects and PR titles: one plain sentence, <=72 characters including ` (#N)`; add a body only when non-obvious.
 - Never mention or credit any AI model, assistant or tool in commits, PRs, code comments or product docs (no `Co-Authored-By` or "Generated with"). Keep customer names, secrets, local MCP config and open security findings out of tracked files.
-- Before pushing: run `uv run --locked python scripts/check.py --static-only` and targeted tests (`--no-cov`, or `--changed-coverage -- TEST_PATH ...`). Work in a draft PR; mark ready for full CI, land via the [landing rule](docs/flows/developer-quality-gate.md#landing-a-pull-request), and for any shipping change verify Release deployed it or a newer commit (if Release refuses an unproven commit, dispatch CI on `main`, then Release).
+- Before pushing: run `uv run --locked python scripts/check.py --static-only` and targeted tests (`--no-cov`, or `--changed-coverage -- TEST_PATH ...`). Use a draft PR, mark ready for full CI, land via the [landing rule](docs/flows/developer-quality-gate.md#landing-a-pull-request), and verify Release deployed shipping changes (if unproven, dispatch CI on `main`, then Release).
 - Never lower coverage floors or weaken checks. Verify tenant isolation, auth, transactions, concurrency and retries on real PostgreSQL, and numerical invariants independently. Use `uv sync --locked` and `uv build --no-sources`; report checks, skips and limitations concisely.
 
 ## Agent allocation

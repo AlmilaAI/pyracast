@@ -1,0 +1,17 @@
+http:
+  routers:
+    migration:
+      rule: >-
+        Host(`{{ env "SITE_ADDRESS" }}`) &&
+        (PathRegexp(`^/(api|admin)(/|$)`) || PathPrefix(`/health/`) ||
+        (PathRegexp(`^/app(/|$)`) && !PathRegexp(`^/app/(icons/|sw\.js$|manifest\.webmanifest$)`)))
+      entryPoints: [websecure, local]
+      priority: 120
+      middlewares: [security, client-rate, client-in-flight]
+      service: maintenance
+    migration_static:
+      rule: 'Host(`{{ env "SITE_ADDRESS" }}`) && PathPrefix(`/static/`)'
+      entryPoints: [websecure, local]
+      priority: 120
+      middlewares: [security, client-rate, client-in-flight, page-body-limit, maintenance-api, compression, hold-request]
+      service: maintenance

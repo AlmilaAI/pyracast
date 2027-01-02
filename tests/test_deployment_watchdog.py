@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from deploy import backup, host, probe_origin_pull, watchdog
+from deploy import host, probe_origin_pull, watchdog
 from pyracast.background import deadlines
 
 HEALTHY = dict.fromkeys(watchdog.SERVICES, "running")
@@ -106,7 +106,6 @@ class Host:
         self.content_checked(age=30)
         self.content_timer = "active"
         self.delivery_checked = root / "delivery-checked"
-        self.last_release_block = root / "last-release-block.json"
         self.meminfo = root / "meminfo"
         self.meminfo.write_text("MemTotal: 100 kB\nMemAvailable: 50 kB\n")
         self.reboot_required = root / "reboot-required"
@@ -124,6 +123,7 @@ class Host:
         self.liveness: dict[str, int | BaseException] = {
             "worker": 1,
             "background": 1,
+            "links": 1,
             "notifications": 1,
         }
         self.checks: dict[str, list[str]] = {}
@@ -304,7 +304,6 @@ def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(host, "UPTIME", fake.uptime)
     monkeypatch.setattr(host, "release_lock", fake.release_lock)
     monkeypatch.setattr(host, "RESTART_BUDGET", fake.budget, raising=False)
-    monkeypatch.setattr(host, "LAST_RELEASE_BLOCK", fake.last_release_block, raising=False)
     monkeypatch.setattr(watchdog, "DELIVERY_CHECKED", fake.delivery_checked)
     monkeypatch.setattr(watchdog, "MEMINFO", fake.meminfo)
     monkeypatch.setattr(watchdog, "REBOOT_REQUIRED", fake.reboot_required)
@@ -383,8 +382,7 @@ def test_application_services_restart_under_the_release_lock_only(watched: Host)
         command[-8:-2] == ["up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout"]
         for command in watched.locked
     )
-    unlocked = [command for command in watched.commands if command not in watched.locked]
-    assert watched.compose("pyracast", "check_delivery_health", "--record")[0] in unlocked
+    assert watched.compose("pyracast", "check_delivery_health", "--record")[0] in watched.locked
     assert watched.heartbeat() == {"state": "ok"}
 
 
@@ -560,6 +558,8 @@ def label(command: list[str]) -> str:
         return "list"
     if command[:2] == ["docker", "inspect"]:
         return "inspect"
+    if "check_delivery_health" in command:
+        return "delivery"
     if "transmitting_mail" in command:
         return "guard"
     if "pyracast.background.liveness" in command:
@@ -699,6 +699,7 @@ def test_a_stuck_notifications_worker_is_checked_for_mail_then_again_then_restar
         "up",
         "list",
         "inspect",
+        "delivery",
     ]
     assert watched.heals() == heal_commands("notifications")
     assert watched.details("pyracast_runtime_restarted") == restarted(notifications="unhealthy")
@@ -980,6 +981,7 @@ def test_a_confirmed_worker_is_marked_and_stopped_before_the_mail_guard_begins(
         "up",
         "list",
         "inspect",
+        "delivery",
     ]
     assert [command[command.index("-T") + 1] for command in watched.probes()] == [
         "worker",
@@ -1389,7 +1391,11 @@ def test_blocked_release_reports_heartbeat_and_capacity_without_touching_contain
 
     assert watchdog.main() == 0
     assert watched.commands == []
-    assert watched.names() == ["pyracast_host_capacity", "pyracast_watchdog_heartbeat"]
+    assert watched.names() == [
+        "pyracast_host_capacity",
+        "pyracast_backup_failed",
+        "pyracast_watchdog_heartbeat",
+    ]
     assert watched.heartbeat() == {"state": "blocked"}
 
 
@@ -1479,7 +1485,9 @@ def test_a_block_that_ends_while_it_is_checked_is_not_reported(
     monkeypatch.setattr(
         host,
         "RELEASE_BLOCKED",
-        SimpleNamespace(exists=lambda: True, read_text=ended, stat=status),
+        SimpleNamespace(
+            exists=lambda: True, read_text=ended, stat=status, with_name=watched.blocked.with_name
+        ),
     )
 
     assert watchdog.main() == 0
@@ -1680,69 +1688,16 @@ def test_a_backup_not_recorded_in_this_boot_is_stale_once_the_boot_outlasts_the_
 BACKUP_BOUND = 90 * 60
 
 
-def test_the_end_of_a_maintenance_starts_the_backup_clock_again(watched: Host) -> None:
-    watched.backed_up(age=3 * 3600)
+def test_maintenance_does_not_pause_or_restart_the_backup_clock(watched: Host) -> None:
+    watched.backed_up(age=BACKUP_BOUND)
     blocked_run(watched, UPTIME)
     assert "pyracast_backup_failed" not in watched.names()
-
-    for uptime in (UPTIME + 60, UPTIME + BACKUP_BOUND - 60):
-        watched.next_run(uptime=uptime)
-        watchdog.main()
-        assert "pyracast_backup_failed" not in watched.names(), uptime
-    watched.next_run(uptime=UPTIME + BACKUP_BOUND + 60)
+    blocked_run(watched, UPTIME + 1)
+    overdue = [{"reason": "last_verified_backup_older_than_90_minutes"}]
+    assert watched.details("pyracast_backup_failed") == overdue
+    watched.next_run(uptime=UPTIME + 60)
     watchdog.main()
-    assert watched.details("pyracast_backup_failed") == [
-        {"reason": "last_verified_backup_older_than_90_minutes"}
-    ]
-
-
-@pytest.mark.parametrize(
-    "record",
-    [
-        json.dumps({"mark": {"boot_id": "boot-z", "uptime_seconds": UPTIME}}),
-        json.dumps({"mark": {"boot_id": "boot-a", "uptime_seconds": UPTIME + 1}}),
-        json.dumps({"mark": "boot-a"}),
-        "not json",
-    ],
-)
-def test_a_maintenance_mark_of_another_boot_or_unreadable_restarts_nothing(
-    watched: Host, record: str
-) -> None:
-    watched.backed_up(age=3 * 3600)
-    watched.last_release_block.write_text(record)
-
-    watchdog.main()
-    assert watched.details("pyracast_backup_failed") == [
-        {"reason": "last_verified_backup_older_than_90_minutes"}
-    ]
-
-
-def test_a_maintenance_mark_that_cannot_be_written_never_hides_the_blocked_alarm(
-    watched: Host, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write = backup.write_atomically
-
-    def disk_full(path: Path, content: str) -> None:
-        if path == watched.last_release_block:
-            raise OSError(28, "No space left on device")
-        write(path, content)
-
-    monkeypatch.setattr(backup, "write_atomically", disk_full)
-    watched.blocked.touch()
-    stamp = time.time() - 2 * 3600
-    os.utime(watched.blocked, (stamp, stamp))
-
-    assert watchdog.main() == 1
-    assert watched.names() == [
-        "pyracast_release_blocked",
-        "pyracast_watchdog_step_failed",
-        "pyracast_watchdog_heartbeat",
-    ]
-    assert watched.details("pyracast_watchdog_step_failed") == [
-        {"step": "release_block_mark", "outcome": "error", "error_type": "OSError"}
-    ]
-    assert watched.heartbeat() == {"state": "blocked"}
-    assert not watched.last_release_block.exists()
+    assert watched.details("pyracast_backup_failed") == overdue
 
 
 def rehearsal_events(watched: Host) -> list[tuple[str, dict[str, object]]]:
@@ -2243,3 +2198,11 @@ def test_a_host_reboot_pending_for_over_seven_days_is_reported(
     ]
     assert reported == expected
     assert watched.heartbeat() == {"state": "ok"}
+
+
+def test_a_stalled_frozen_backup_alerts_even_with_fresh_hourlies(watched: Host) -> None:
+    frozen = watched.blocked.with_name("frozen-backup.json")
+    frozen.write_text('{"started_at":"2026-01-01T00:00:00Z"}')
+    watched.backed_up(age=0)
+    watchdog.check_backup_age()
+    assert watched.details("pyracast_backup_failed") == [{"reason": "frozen_backup_overdue"}]

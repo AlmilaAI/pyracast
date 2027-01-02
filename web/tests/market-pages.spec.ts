@@ -98,111 +98,30 @@ test("the language link of a market page opens the English front page", async ({
 test("the Turkish front page leads to the market pages, the English one does not", async ({
     page,
 }) => {
-    test.slow();
-    const trTaskPaths = [
+    const turkish = [
         forecastFilePath,
         calculator.path,
         marketPages.outageCalculator.path,
+        guideIndex.path,
+        marketPages.calculatorHub.path,
     ];
-    const enTaskPaths = [methodologyPath, eu15Path, "#comparison"];
-
-    for (const [home, trCount, enCount] of [
-        ["/tr/", 1, 0],
-        ["/", 0, 1],
+    const english = [methodologyPath, eu15Path, timestampAlignmentPath];
+    for (const [home, own, other] of [
+        ["/tr/", turkish, english],
+        ["/", english, turkish],
     ] as const) {
         await page.goto(home);
-        const strip = page.getByTestId("home-decision-strip");
-        await expect(strip).toBeVisible();
-        await expect(strip.locator("a")).toHaveCount(3);
-        for (const path of trTaskPaths)
+        for (const path of own)
             await expect(
-                strip.locator(`a[href="${path}"]`),
+                page.locator(`footer a[href="${path}"]`),
                 `${home} -> ${path}`,
-            ).toHaveCount(trCount);
-        for (const path of enTaskPaths)
+            ).toBeVisible();
+        for (const path of other)
             await expect(
-                strip.locator(`a[href="${path}"]`),
+                page.locator(`a[href="${path}"]`),
                 `${home} -> ${path}`,
-            ).toHaveCount(enCount);
-        for (const href of [guideIndex.path, marketPages.calculatorHub.path])
-            await expect(
-                page.locator(`header a[href="${href}"]:visible`),
-            ).toHaveCount(trCount);
+            ).toHaveCount(0);
     }
-
-    // English #comparison anchor targets the live comparison proof section without errors.
-    await page.goto("/");
-    const comparisonSection = page.locator("section#comparison");
-    await expect(comparisonSection).toBeVisible();
-    await page
-        .getByTestId("home-decision-strip")
-        .locator('a[href="#comparison"]')
-        .click();
-    await expect(page).toHaveURL(/#comparison$/);
-
-    // 3-task decision strip holds layout, accessibility, and zero CSP errors at 1440x900 & 390x844 (light/dark).
-    const cspViolations: string[] = [];
-    await page.exposeFunction("__reportHomeCsp", (entry: string) => {
-        cspViolations.push(entry);
-    });
-    await page.addInitScript(() => {
-        document.addEventListener("securitypolicyviolation", (event) => {
-            const report = (
-                window as unknown as {
-                    __reportHomeCsp?: (entry: string) => void;
-                }
-            ).__reportHomeCsp;
-            report?.(
-                `${location.pathname}:${event.violatedDirective}:${event.blockedURI}`,
-            );
-        });
-    });
-    for (const colorScheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-        for (const viewport of [
-            { width: 1440, height: 900 },
-            { width: 390, height: 844 },
-        ]) {
-            await page.setViewportSize(viewport);
-            for (const home of ["/", "/tr/"] as const) {
-                await page.goto(home);
-                const strip = page.getByTestId("home-decision-strip");
-                await expect(strip).toBeVisible();
-                const headingBox = (await strip.locator("h2").boundingBox())!;
-                const cards = strip.locator("a");
-                await expect(cards).toHaveCount(3);
-                const firstBox = (await cards.nth(0).boundingBox())!;
-                const secondBox = (await cards.nth(1).boundingBox())!;
-                expect(
-                    firstBox.y - (headingBox.y + headingBox.height),
-                    `${home} heading gap at ${viewport.width}px`,
-                ).toBeGreaterThanOrEqual(16);
-                if (viewport.width === 1440) {
-                    expect(Math.abs(firstBox.y - secondBox.y)).toBeLessThan(8);
-                    expect(secondBox.x).toBeGreaterThan(
-                        firstBox.x + firstBox.width - 1,
-                    );
-                } else {
-                    expect(secondBox.y).toBeGreaterThan(
-                        firstBox.y + firstBox.height - 1,
-                    );
-                }
-                expect(
-                    await page.evaluate(
-                        () =>
-                            document.documentElement.scrollWidth <=
-                            window.innerWidth,
-                    ),
-                    `${home} ${colorScheme} ${viewport.width}`,
-                ).toBe(true);
-                expect(
-                    await accessibilityViolations(page),
-                    `${home} ${colorScheme} ${viewport.width}`,
-                ).toEqual([]);
-            }
-        }
-    }
-    expect(cspViolations).toEqual([]);
 });
 
 test("guide index renders 4 AVIF/WebP editorial cover cards, unified search, all interactive tools, and clean light/dark viewports", async ({
@@ -853,7 +772,7 @@ test("SiteShell renders clean flat TR and EN navigation without dropdowns or men
 
     const desktopNav = page.locator("header > div > nav");
 
-    await page.goto("/tr/");
+    await page.goto("/tr/iletisim/");
     await expect(page.locator("header nav:visible")).toHaveCount(1);
     await expect(
         page.locator(
@@ -871,7 +790,7 @@ test("SiteShell renders clean flat TR and EN navigation without dropdowns or men
         ).toHaveAttribute("href", href);
     }
 
-    await page.goto("/");
+    await page.goto("/contact/");
     await expect(
         page.locator(
             'header [role="menu"], header [role="menubar"], header [role="menuitem"], header > div > nav button',

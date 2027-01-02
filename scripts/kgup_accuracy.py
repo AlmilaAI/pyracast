@@ -117,8 +117,7 @@ class Forecasts:
 @dataclass
 class Tally:
     plants: dict[int, dict[str, Sums]]
-    days: dict[str, set[date]]
-    plant_days: int
+    days: dict[date, list[Sums]]
     # Daylight hours one series lacks: left out and only counted.
     gaps: Counter[str]
     # Plant-days left out because more than a tenth of settled energy lay outside daylight.
@@ -353,8 +352,7 @@ def _in_the_dark(output: Mapping[int, int], daylight: Sequence[int]) -> bool:
 def tally(days: PlantDays, plants: Mapping[int, Plant]) -> Tally:
     result = Tally(
         defaultdict(lambda: defaultdict(Sums)),
-        defaultdict(set),
-        0,
+        defaultdict(list),
         Counter(),
         defaultdict(list),
     )
@@ -374,8 +372,7 @@ def tally(days: PlantDays, plants: Mapping[int, Plant]) -> Tally:
             month = f"{day:%Y-%m}"
             for period in (month, TOTAL):
                 result.plants[number][period].add(sums)
-                result.days[period].add(day)
-            result.plant_days += 1
+            result.days[day].append(sums)
         if number in result.plants:
             _check_units(number, plants[number], plant_days.values())
     return result
@@ -400,12 +397,18 @@ def _members(compared: PlantSums, plants: Mapping[int, Plant], group: str, perio
     return {n for n, periods in compared.items() if plants[n].group == group and period in periods}
 
 
+def _energies(rows: Sequence[Sums]) -> dict[str, int]:
+    return {
+        "plants": len(rows),
+        "output_wh": sum(row.output_wh for row in rows),
+        "model_error_wh": sum(row.model_error_wh for row in rows),
+        "plan_error_wh": sum(row.plan_error_wh for row in rows),
+    }
+
+
 def _cell(chosen: Sequence[tuple[Plant, Sums]]) -> dict[str, float]:
     return {
-        "plants": len(chosen),
-        "output_wh": sum(sums.output_wh for _, sums in chosen),
-        "model_error_wh": sum(sums.model_error_wh for _, sums in chosen),
-        "plan_error_wh": sum(sums.plan_error_wh for _, sums in chosen),
+        **_energies([sums for _, sums in chosen]),
         # Error / (AC power x paired hours), added over plants. Divided by `plants` it is the mean.
         "model_error_shares": float(sum(_share(s.model_error_wh, s, p) for p, s in chosen)),
         "plan_error_shares": float(sum(_share(s.plan_error_wh, s, p) for p, s in chosen)),
@@ -430,8 +433,16 @@ def _check_year(days: Iterable[date], year: int) -> None:
 
 def figures(result: Tally, plants: Mapping[int, Plant]) -> dict[str, Any]:
     compared = result.plants
+    daily = []
+    period_days: dict[str, list[date]] = defaultdict(list)
+    for day, rows in sorted(result.days.items()):
+        if len(rows) < FEWEST_PLANTS:
+            raise RefusedInputError(f"fewer than five plants: {day}: {len(rows)}")
+        daily.append({"day": day.isoformat(), **_energies(rows)})
+        period_days[f"{day:%Y-%m}"].append(day)
+        period_days[TOTAL].append(day)
     periods = {}
-    for period, days in sorted(result.days.items()):
+    for period, days in period_days.items():
         entry: dict[str, Any] = {
             "first_day": min(days).isoformat(),
             "last_day": max(days).isoformat(),
@@ -450,7 +461,8 @@ def figures(result: Tally, plants: Mapping[int, Plant]) -> dict[str, Any]:
     return {
         "total": total,
         "months": [{"month": month, **entry} for month, entry in periods.items()],
-        "plant_days": result.plant_days,
+        "days": daily,
+        "plant_days": sum(map(len, result.days.values())),
         "daylight_hours": sum(sums[TOTAL].hours for sums in compared.values()),
     }
 
@@ -482,7 +494,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     check_complete(days, plants)
     common = forecasts(days)
     result = tally(days, plants)
-    _check_year(result.days[TOTAL], yek_list.year)
+    _check_year(result.days, yek_list.year)
     if too_small := small_groups(result.plants, plants):
         raise RefusedInputError("fewer than five plants: " + "; ".join(too_small))
     with options.excluded.open(encoding="utf-8", newline="") as stream:

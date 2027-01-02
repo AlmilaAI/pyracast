@@ -53,6 +53,7 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, System, make_system, plant_today
+from tests.support.immutable_rows import replace_rows
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_api import layout_codes
@@ -1761,8 +1762,9 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
 
     # 3. Missing inverter capacity on ac_generation shows named reason on console and customer API.
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     en_missing_ac = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
     assert "Inverter capacity is not known for this inverter-output meter." in en_missing_ac
@@ -1778,8 +1780,9 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     assert layout_codes(params) == ["missing_inverter_capacity"]
 
     # 4. Storage behind net-export meter shows named reason on console and customer API.
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.NET_EXPORT
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
     )
     record_capacity(
         plant,
@@ -1973,6 +1976,8 @@ def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
         "seller_other": "Sister company",
         "scheme": "other",
         "scheme_ends_on": date(2036, 1, 1),
+        "support_price": Decimal("13.3"),
+        "support_price_unit": "us_cent_kwh",
         "purchase_start": date(2025, 7, 1),
         "grid_level": "transmission",
         "feeds_consumer_at_connection_point": True,
@@ -1988,7 +1993,7 @@ def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
     for name in names - {"entry", "field_sources"}:
         assert getattr(saved, name) == given[name], name
     assert saved.field_sources == dict.fromkeys(
-        names - {"entry", "first_day", "field_sources"}, "declared"
+        names - {"entry", "first_day", "support_price_unit", "field_sources"}, "declared"
     )
     assert len(saved.values) == len(names) - 2
 

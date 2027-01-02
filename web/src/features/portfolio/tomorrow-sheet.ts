@@ -10,7 +10,7 @@ export function tomorrowSheet(
     snapshot: TomorrowSnapshot,
     labels: {
         file: string;
-        provisional: string;
+        provisional: (days: number) => string;
         previous: string;
         incomplete: string;
         none: string;
@@ -37,7 +37,7 @@ export function tomorrowSheet(
     const periods = new Set(plants.map((plant) => plant.period.join("/")));
     const columns = plants
         .map((item, index) => {
-            const { site, read, previous, provisional, kind } = item;
+            const { site, read, previous, provisionalRecordDays, kind } = item;
             const name = names[index]!;
             const label =
                 counts.get(key(name))! > 1
@@ -50,7 +50,8 @@ export function tomorrowSheet(
                     label,
                     (periods.size > 1 || zones.size > 1) &&
                         `${item.date} ${item.timezone}`,
-                    provisional && labels.provisional,
+                    provisionalRecordDays !== null &&
+                        labels.provisional(provisionalRecordDays),
                     previous && labels.previous,
                     kind !== "total" && kind !== "waiting" && labels[kind],
                 ]

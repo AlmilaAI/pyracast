@@ -1,11 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-export type AccuracySums = {
+type Energies = {
     plants: number;
     output_wh: number;
     model_error_wh: number;
     plan_error_wh: number;
+};
+
+export type AccuracyDay = Energies & { day: string };
+
+export type AccuracySums = Energies & {
     model_error_shares: number;
     plan_error_shares: number;
 };
@@ -32,6 +37,7 @@ export type AccuracyFile = {
         days: number;
     };
     total: Period<AccuracySums & { model_closer: number }>;
+    days?: AccuracyDay[];
     months: (Period<AccuracySums> & { month: string })[];
 };
 
@@ -56,11 +62,17 @@ const day: Check = (value) =>
     new Date(Date.parse(value) || 0).toISOString().startsWith(value);
 const month: Check = (value) => day(`${String(value)}-01`);
 
-const sums = {
+const energies = {
     plants: whole,
     output_wh: whole,
     model_error_wh: whole,
     plan_error_wh: whole,
+};
+const dailyFields = { day, ...energies };
+const daily = has<AccuracyDay>(dailyFields);
+const fieldCount = Object.keys(dailyFields).length;
+const sums = {
+    ...energies,
     model_error_shares: Number.isFinite,
     plan_error_shares: Number.isFinite,
 };
@@ -91,6 +103,12 @@ const complete = has<AccuracyFile>({
         yekdem: totalSums,
         other: totalSums,
     }),
+    days: (value) =>
+        value === undefined ||
+        (Array.isArray(value) &&
+            value.every(
+                (row) => daily(row) && Object.keys(row).length === fieldCount,
+            )),
     months: (value) => Array.isArray(value) && value.every(monthly),
 });
 
@@ -101,7 +119,38 @@ const plausibleSums = ({ plants, ...sums }: AccuracySums) =>
         (share) => share > 0 && share <= plants,
     );
 
-/** What no true file breaks; that its sums agree is up to the script that writes it. */
+function matches(
+    rows: AccuracyDay[],
+    { first_day, last_day, yekdem, other }: Period<Energies>,
+) {
+    return (
+        rows[0]?.day === first_day &&
+        rows.at(-1)?.day === last_day &&
+        rows.every(
+            ({ plants }) =>
+                plants >= 5 && plants <= yekdem.plants + other.plants,
+        ) &&
+        (["output_wh", "model_error_wh", "plan_error_wh"] as const).every(
+            (key) =>
+                rows.reduce((sum, row) => sum + row[key], 0) ===
+                yekdem[key] + other[key],
+        )
+    );
+}
+
+function consistentDays({ days, months, total }: AccuracyFile) {
+    if (!days) return true;
+    const groups = Map.groupBy(days, (row) => row.day.slice(0, 7));
+    return (
+        groups.size === months.length &&
+        matches(days, total) &&
+        days.every((row, i) => !i || row.day > days[i - 1]!.day) &&
+        months.every((period) =>
+            matches(groups.get(period.month) ?? [], period),
+        )
+    );
+}
+
 function plausible({
     calculated_on,
     output_in_the_dark,
@@ -126,7 +175,11 @@ function plausible({
 }
 
 export function isAccuracyFile(value: unknown): value is AccuracyFile {
-    return complete(value) && plausible(value as AccuracyFile);
+    return (
+        complete(value) &&
+        plausible(value as AccuracyFile) &&
+        consistentDays(value as AccuracyFile)
+    );
 }
 
 function read(): AccuracyFile | null {

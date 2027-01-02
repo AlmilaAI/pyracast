@@ -11,71 +11,169 @@
     "back": "Ana sayfaya dön",
     "trial": "Hesap açın",
     "how": "Nasıl çalışır",
-    "title": "Güneş santralinizin yarınki üretimi,",
-    "accent": "saat saat.",
-    "intro": "Teklif ve KGÜP için saatlik tahmin. Gün boyu yenilenir.",
-    "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
-    "basis": "KGÜP’ünüzün üretime daha yakın olduğu günleri de gösteririz. Model tahminini KGÜP tahmininden ayrı tutarız.",
-    "process": "Tekliften üretim sonrasına",
-    "steps": [
-        [
-            "Gün öncesi teklifi",
-            "Yarının tahminini Excel’e indirin. Lisanslı santrallerde 24 saati MWh olarak da kopyalayabilirsiniz."
-        ],
-        ["KGÜP", "Planlı tam duruşu girin. O saatlerin tahmini sıfıra iner."],
-        [
-            "Arıza",
-            "Tam duruşu girin. Tahmin duruş boyunca sıfıra iner. TEİAŞ talimatı veya kısıtı yoksa KGÜP’ü teslimattan 30 dakika öncesine kadar TPYS’de güncelleyebilirsiniz."
-        ],
-        [
-            "Duruş kontrolü",
-            "Gündüz üretimin durduğunu görürsek ve kaydı yoksa size sorarız."
-        ]
-    ],
-    "requirements": "Bedel kime yazılır, başlamak için ne gerekir?",
-    "plants": [
-        [
-            "Lisanslı, kendi satıyor",
-            "Santral adı veya EIC kodu. Üretim kayıtlarını ve varsa eşleşen KGÜP’ü EPİAŞ’tan alırız.",
-            "Dengesizlik ve KÜPST santrale yazılır; denge grubunda yalnızca sınırlı bir kısmı grupta mahsuplaşır."
-        ],
-        [
-            "Lisanslı, toplayıcıyla çalışıyor",
-            "Santral adı veya EIC kodu.",
-            "Piyasaya karşı toplayıcı sorumludur. Size yansıyan payı sözleşmeniz belirler."
-        ],
-        [
-            "Lisanssız",
-            "Saatlik üretimi Excel veya CSV olarak yükleyin: ilk tahmin için en az son üç hafta, geçmiş günleri karşılaştırmak için üç ay ve üzeri.",
-            "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız üretim planını siz bildirirsiniz."
-        ]
-    ],
-    "deliveryTitle": "Tahmin nasıl ulaşır?",
-    "delivery": [
-        ["Kapsam", "Hazır olduğunda bugün, yarın ve ertesi gün."],
-        [
-            "Yenileme",
-            "Yeni hava verileri ve girilen duruşlarla gün boyu yenilenir."
-        ],
-        [
-            "Teslimat",
-            "Ekranda saatlik tablo ve seçili gün için Excel indirme. Seçtiğiniz saatte e-posta: önce yarın, eklendiyse bugün; yarının verisi hazırsa Excel eklenir."
-        ],
-        [
-            "Alıcılar",
-            "Çalışma alanı üyeleri ve eklediğiniz e-posta adresleri (hesabı olmayanlar dâhil)."
-        ]
-    ],
-    "portfolioContact": "Toplayıcı veya portföy",
-    "future": "Hedefimiz otonom işletme.",
-    "plans": [
-        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini."],
-        ["İnverter ve SCADA", "Arıza tespiti, alarm ve otomatik müdahale."],
-        ["Piyasa", "Gün içi karar desteği, ardından otomatik alım satım."],
-        ["Raporlama", "Üretim ve ticaret raporları tek yerde."]
-    ],
-    "direction": "Bugün üretimi tahmin ediyoruz; sırada bu dört alanı planlıyoruz.",
-    "offer": "Deneme ücretsiz ve taahhütsüz. Ücretli hizmet, yazılı teklifimizi kabul ederseniz teklifteki tarihte başlar.",
     "proofRequestLink": "Kendi santraliniz için özel karşılaştırma isteyin",
-    "trialLink": "30 gün Excel’de yan yana görün"
+    "trialLink": "30 gün Excel’de yan yana görün",
+    "home": {
+        "nav": {
+            "comparison": "Karşılaştırma",
+            "forecast": "Teklif ve KGÜP",
+            "cost": "Dengesizlik maliyeti",
+            "contact": "İletişim"
+        },
+        "opening": {
+            "title": ["Saatlik GES", "üretim tahmini"],
+            "intro": "Pyracast, Türkiye’deki güneş santrallerinin üretimini saat saat tahmin eder. Teklif ve KGÜP için tahmin gün boyu yenilenir.",
+            "elsewhere": "Lisanssız GES veya portföy"
+        },
+        "finder": {
+            "label": "Santral adı veya EIC",
+            "start": "Ücretsiz deneyin",
+            "next": "Devam edin",
+            "none": "Eşleşme yok. Santralinizi kayıt sırasında ekleyebilirsiniz.",
+            "one": "santral",
+            "count": "santral",
+            "code": "EIC kodu",
+            "clear": "Temizle"
+        },
+        "clock": {
+            "day": "Yarın",
+            "label": "Yarınki saat · Konya",
+            "now": "Bu saat",
+            "basis": "Örnek · Konya · 10 MW AC · Açık gökyüzü · Tek eksenli takip"
+        },
+        "proof": {
+            "heading": "Ortalama hata, AC güce oranla",
+            "hours": "Gündüz saatleri"
+        },
+        "comparison": {
+            "model": "Bugünkü modelimiz",
+            "plan": "İlk KGÜP",
+            "plants": "Lisanslı GES",
+            "ofAcPower": "Hata / AC güç",
+            "ofOutput": "Hata / üretim",
+            "groups": {
+                "all": "Karşılaştırılan",
+                "yekdem": "YEKDEM",
+                "other": "Diğer"
+            },
+            "method": "Hesaplama yöntemi",
+            "monthly": "Aylık hata / AC güç",
+            "data": "Üretim ve KGÜP · EPİAŞ",
+            "calculation": "Hesap · Pyracast"
+        },
+        "forecast": {
+            "title": "Yarın kaç MWh?",
+            "days": "Bugün, yarın ve ertesi gün.",
+            "updates": "Yeni hava verisi geldikçe, siz arıza veya duruş girdikçe tahmin yenilenir.",
+            "by": "En geç",
+            "steps": {
+                "offers": {
+                    "name": "Gün öncesi teklifi",
+                    "text": "Yarının tahminini Excel’e indirin. Piyasa fiyatından satıyorsanız teklif miktarlarını da kopyalayın."
+                },
+                "plan": {
+                    "name": "KGÜP · Günlük üretim programı",
+                    "text": "Güncel tahmini kontrol edin. 24 saati tek seferde kopyalayıp planınıza yapıştırın."
+                }
+            },
+            "fault": {
+                "name": "Arıza olursa",
+                "text": "TEİAŞ talimatı veya kısıtı yoksa KGÜP’ü ilgili saatten {minutes} dakika öncesine kadar güncelleyebilirsiniz. Böylece plandan sapma bedelini (KÜPST) azaltabilirsiniz."
+            },
+            "mail": "Excel dosyası seçtiğiniz saatte e-postanızda.",
+            "follow": "Gündüz üretim durmuş ve kaydı yoksa size sorarız.",
+            "weather": "Hava verileri"
+        },
+        "table": {
+            "plant": "Konya",
+            "basis": "Örnek · 10 MW AC · Açık gökyüzü · Tek eksenli takip",
+            "total": "Toplam",
+            "peak": "En yüksek",
+            "outage": "Arıza",
+            "allHours": "24 saati göster",
+            "hour": "Saat",
+            "download": "Excel indir",
+            "failed": "Excel dosyası hazırlanamadı. Tekrar deneyin.",
+            "copy": "24 saati kopyala",
+            "copied": "24 saat kopyalandı",
+            "select": "Seçili sütunu kopyalayın"
+        },
+        "sheet": {
+            "name": "Tahmin",
+            "about": "Bilgi",
+            "title": "Örnek · Konya · 10 MW AC",
+            "item": "Kalem",
+            "value": "Değer",
+            "example": "Örnek",
+            "conditions": "Açık gökyüzü · Tek eksenli takip",
+            "basis": "Koşullar",
+            "zone": "Saat dilimi",
+            "time": "Türkiye saati (UTC+3)",
+            "outage": "Arıza",
+            "total": "Günlük toplam (MWh)",
+            "date": "Tarih",
+            "start": "Başlangıç",
+            "end": "Bitiş",
+            "forecast": "Tahmin (MWh)"
+        },
+        "cost": {
+            "summary": "4 MWh sattınız, 3 MWh ürettiniz. Dengesizliğin net maliyetini o saatin fiyatları ve sistem yönü belirler.",
+            "link": "Kendi maliyetinizi hesaplayın",
+            "dayAhead": "Gün öncesi fiyatı (PTF)",
+            "balancing": "Dengeleme fiyatı (SMF)",
+            "unit": "TL/MWh",
+            "direction": "Sistem yönü",
+            "directions": {
+                "deficit": "Enerji açığı",
+                "surplus": "Enerji fazlası",
+                "balanced": "Dengede"
+            },
+            "imbalance": "Dengesizlik",
+            "table": "Net dengesizlik maliyeti",
+            "hour": "Saat",
+            "column": "1 MWh eksik üretimin net maliyeti (TL)"
+        },
+        "plants": {
+            "title": "Santralinizle başlayın",
+            "head": [
+                "Satış şekli",
+                "Başlamak için",
+                "Dengesizlik ve KÜPST kime yansır?"
+            ],
+            "rows": [
+                {
+                    "name": "Lisanslı · doğrudan satış",
+                    "need": "Santral adı veya EIC kodu. Üretim ve varsa KGÜP verisini EPİAŞ’tan alırız.",
+                    "charge": "Dengesizlik ve KÜPST santrale yansır. Denge grubunda dengesizliğin bir kısmı mahsuplaşabilir."
+                },
+                {
+                    "name": "Lisanslı · toplayıcıyla",
+                    "need": "Santral adı veya EIC kodu.",
+                    "charge": "Piyasaya karşı toplayıcı sorumludur. Payınızı sözleşmeniz belirler."
+                },
+                {
+                    "name": "Lisanssız",
+                    "action": "signUp",
+                    "need": "Santral bilgileri ve saatlik üretim (Excel veya CSV). İlk tahmin için en az son 7 gün (önerimiz 3 hafta), geçmişi karşılaştırmak için en az 3 ay.",
+                    "charge": "Dağıtımda sapma, görevli tedarik şirketi veya toplayıcının portföyünde hesaplanır. İletimde planı siz bildirirsiniz, toleransı aşan sapma size yansıyabilir."
+                },
+                {
+                    "name": "Portföy",
+                    "action": "contact",
+                    "need": "Santral listenizi paylaşın. Tahminleri tek bir CSV veya Excel dosyasında alın.",
+                    "charge": "Toplayıcıysanız dengesizlik ve KÜPST size yazılır. Santrallerin payını sözleşmeleriniz belirler."
+                }
+            ],
+            "actions": {
+                "signUp": "Hesap açın",
+                "contact": "Bize ulaşın"
+            },
+            "request": "Santralinize özel karşılaştırma isteyin"
+        },
+        "footer": {
+            "title": "Ücretsiz deneyin",
+            "terms": "Deneme taahhütsüzdür. Ücretli hizmet, yazılı teklifimizi kabul ederseniz teklifteki tarihte başlar.",
+            "compare": "30 günü Excel’de karşılaştırın"
+        }
+    }
 }

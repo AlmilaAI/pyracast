@@ -21,8 +21,8 @@ from pyracast.environment import load_environment
 from scripts.dev_dependencies import ensure_dependencies
 
 ROOT = Path(__file__).resolve().parents[1]
-ROLES = ("api", "worker", "mailer", "dispatcher", "frontend")
-BACKGROUND_ROLES = ("worker", "mailer", "dispatcher")
+ROLES = ("api", "worker", "links", "mailer", "dispatcher", "frontend")
+BACKGROUND_ROLES = ("worker", "links", "mailer", "dispatcher")
 PORTS = {"api": 8000, "frontend": 3000}
 
 
@@ -106,6 +106,8 @@ def process_role(process: psutil.Process, root: Path) -> str | None:
                         queue_index = args.index("--queues") + 1
                         if args[queue_index : queue_index + 1] == ["notifications"]:
                             return "mailer"
+                        if args[queue_index : queue_index + 1] == ["links"]:
+                            return "links"
                     return role
         if (
             cwd in (root, root / "web")
@@ -324,6 +326,7 @@ def start(root: Path, state: dict[str, Any]) -> None:  # noqa: C901
         "api": [sys.executable, "-m", "django", "runserver", "127.0.0.1:8000", "--noreload"],
         "frontend": frontend_command(root, running=existing["frontend"] is not None),
         "worker": [sys.executable, "-m", "django", "worker", "--threads", "4"],
+        "links": [sys.executable, "-m", "django", "worker", "--threads", "1", "--queues", "links"],
         "mailer": [
             sys.executable,
             "-m",
@@ -418,7 +421,9 @@ def wait_for_jobs(timeout: float = DRAIN.total_seconds()) -> None:
 
 def stop(root: Path, state: dict[str, Any], frontend_only: bool = False) -> None:
     for role in (
-        ("frontend",) if frontend_only else ("frontend", "dispatcher", "mailer", "worker", "api")
+        ("frontend",)
+        if frontend_only
+        else ("frontend", "dispatcher", "links", "mailer", "worker", "api")
     ):
         record = state["processes"].get(role, {})
         process = recorded_process(root, role, record)

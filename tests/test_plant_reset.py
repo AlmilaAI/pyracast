@@ -74,6 +74,13 @@ HOUR = timedelta(hours=1)
 KEPT = frozenset(
     {
         "incidents.PriceStopSetting",
+        "links.Device",
+        "links.DeviceDay",
+        "links.LinkedHour",
+        "links.SourceAccount",
+        "links.SourceGrant",
+        "links.SourceInvite",
+        "links.SourceReply",
         "metering.EicVerification",
         "metering.EpiasConnection",
         "metering.EpiasConnectionRevision",

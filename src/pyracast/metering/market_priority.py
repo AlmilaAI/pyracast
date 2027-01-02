@@ -47,6 +47,7 @@ from pyracast.metering.models import (
     PriceSeries,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_models import FINAL_CONTRACT
 from pyracast.metering.requirements import checks_yesterday
 from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
@@ -66,6 +67,7 @@ CONSOLE = "manual_plan"
 DISCOVERY_PRIORITY = 2
 UNMATCHED_DISCOVERY_PRIORITY = 7
 HISTORY = 4
+FINAL_PLANS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -495,11 +497,17 @@ def _publication_candidate(work_id: int, now: datetime) -> Candidate:
     row = OfficialRequest.objects.filter(pk=work_id).first()
     if row is None:
         return Candidate(PUBLICATION, work_id, 5, now)
+    return _publication_turn(row, now)
+
+
+def _publication_turn(row: OfficialRequest, now: datetime) -> Candidate:
+    if row.contract_version == FINAL_CONTRACT:
+        return Candidate(PUBLICATION, row.pk, FINAL_PLANS, row.available_at, internal=True)
     if row.purpose == "daily" and row.retry_until and row.retry_until > now:
-        return Candidate(PUBLICATION, work_id, 0, row.retry_until)
+        return Candidate(PUBLICATION, row.pk, 0, row.retry_until)
     return Candidate(
         PUBLICATION,
-        work_id,
+        row.pk,
         {"catalogue": 2, "recheck": 3}.get(row.purpose, 4),
         row.available_at,
     )
@@ -693,14 +701,15 @@ def _leading_band(
     discovery = _candidate(discoveries, DISCOVERY, DISCOVERY_PRIORITY, internal, now)
     if discovery and discovery.priority == DISCOVERY_PRIORITY:
         return discovery
-    if not internal and (
-        catalogue := public.filter(purpose="catalogue").order_by("available_at", "pk").first()
-    ):
-        return Candidate(PUBLICATION, catalogue.pk, 2, catalogue.available_at)
-    if not internal and (
-        recheck := public.filter(purpose="recheck").order_by("available_at", "pk").first()
-    ):
-        return Candidate(PUBLICATION, recheck.pk, 3, recheck.available_at)
+    if not internal:
+        review = (
+            public.filter(purpose__in=("catalogue", "recheck"))
+            .exclude(contract_version=FINAL_CONTRACT)
+            .order_by("purpose", "available_at", "pk")
+            .first()
+        )
+        if review:
+            return _publication_turn(review, now)
     if plan_recheck := _candidate(
         plans.filter(recheck_requested_at__isnull=False), PLAN, 3, internal, now
     ):
@@ -718,13 +727,25 @@ def _leading_band(
             return price
     if allowed and (history := past_plan_turn(plans, now, internal)):
         return history
-    if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
-        return Candidate(PUBLICATION, request.pk, 4, request.available_at)
+    request = _history_publication(public) if allowed and not internal else None
+    if request and request.contract_version != FINAL_CONTRACT:
+        return _publication_turn(request, now)
     if discovery:
         return discovery
     if allowed and not internal and (work := _next_history_work(meters, price, now)):
         return work
-    return None
+    return _publication_turn(request, now) if request else None
+
+
+def _history_publication(public: QuerySet[OfficialRequest]) -> OfficialRequest | None:
+    return (
+        public.alias(
+            final_probe=Case(When(contract_version=FINAL_CONTRACT, then="automatic_returns")),
+            final_day=Case(When(contract_version=FINAL_CONTRACT, then="target_date")),
+        )
+        .order_by(F("final_probe").desc(nulls_first=True), "-final_day", "available_at", "pk")
+        .first()
+    )
 
 
 def leading_unpaused(
@@ -757,9 +778,12 @@ def leading_unpaused(
     ordinary = _leading_band(
         now, plans, meters, public, discoveries, price, False, allowed, skipped
     )
-    if ordinary or not allowed:
+    if not allowed or (ordinary and ordinary.priority != FINAL_PLANS):
         return ordinary
-    return _leading_band(now, plans, meters, public, discoveries, None, True, allowed, skipped)
+    return (
+        _leading_band(now, plans, meters, public, discoveries, None, True, allowed, skipped)
+        or ordinary
+    )
 
 
 def leading(

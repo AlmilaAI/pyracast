@@ -906,7 +906,7 @@ def test_copy_helpers_cover_all_variants() -> None:
     assert "kesinleşmedi" in non_final_rate_note()
     assert "30 günlük" in seasonality_warning(30)
     assert "tamamında" in trial_delivery_sentence(30, 30, 0, 0)
-    assert "2 gün geç" in trial_delivery_sentence(30, 27, 2, 1)
+    assert "2 gün 15:30'a yetişmedi." in trial_delivery_sentence(30, 27, 2, 1)
     assert "3 gün için model tahmini var." in recalculated_note(3)
     assert "Bu tahminleri hata hesabına katmadık." in recalculated_note(3)
     assert "Bu günleri" not in recalculated_note(3)
@@ -1326,7 +1326,16 @@ def test_cfo_trial_pack_breakeven_settlement_protocol_and_formats(
     assert TRIAL_INTERIM_TITLE in html_interim
     assert NON_BINDING_PRICE_NOTE in html_interim
     assert FORECAST_NOTE in html_interim
+    assert "31 / 31 gün" in html_interim
+    assert "Geç kalan tahmin" not in html_interim
+    assert "Kullanılabilir tahmin yok" not in html_interim
+    assert "Model tahmini" not in html_interim
 
+    late_and_missing = replace(interim.trial_run, on_time_days=28, late_days=2, missed_days=1)
+    with_gaps = replace(interim, trial_run=late_and_missing)
+    html_gaps = html_lib.unescape(render_trial_html(with_gaps))
+    assert '<th scope="row">Geç kalan tahmin</th><td class="num">2 gün</td>' in html_gaps
+    assert '<th scope="row">Kullanılabilir tahmin yok</th><td class="num">1 gün</td>' in html_gaps
     # After review day with annualized period + capacity override.
     review = build_trial_pack(
         workspace_admin,
@@ -1349,6 +1358,8 @@ def test_cfo_trial_pack_breakeven_settlement_protocol_and_formats(
 
     html_review = html_lib.unescape(render_trial_html(review))
     assert TRIAL_REVIEW_TITLE in html_review
+    # What the operator still has to do stands in the console, not in the firm's report.
+    assert "Denemeyi kapatmak" not in html_review
     assert "31 günlük ortalama tüm yılı yansıtmayabilir" in html_review
 
     payload = trial_pack_payload(review)
@@ -1361,8 +1372,14 @@ def test_cfo_trial_pack_breakeven_settlement_protocol_and_formats(
     wb = openpyxl.load_workbook(io.BytesIO(wb_bytes))
     assert wb.sheetnames == ["Özet", "Saatler"]
 
-    summary = {row[0]: row[1] for row in wb["Özet"].iter_rows(min_row=2, values_only=True)}
-    assert "Kullanılabilir tahmin yok (gün)" in summary
+    def facts(content: bytes) -> dict[object, object]:
+        sheet = openpyxl.load_workbook(io.BytesIO(content))["Özet"]
+        return {row[0]: row[1] for row in sheet.iter_rows(min_row=2, values_only=True)}
+
+    late, missed = "Geç (gün)", "Kullanılabilir tahmin yok (gün)"
+    assert not {late, missed} & facts(wb_bytes).keys()
+    gaps = facts(trial_pack_workbook(with_gaps))
+    assert (gaps[late], gaps[missed]) == (2, 1)
 
     # Unknown annual energy omits breakeven honestly.
     unknown_energy = build_trial_pack(

@@ -104,6 +104,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     send_background = MagicMock(return_value=0)
     reconcile = MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_forward_forecast_updates", send_forward_updates)
+    monkeypatch.setattr(command, "dispatch_dollar_rates", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_background", send_background)
     monkeypatch.setattr(command, "reconcile", reconcile)
     outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)

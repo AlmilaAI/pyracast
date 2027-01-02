@@ -6,7 +6,7 @@ import styles from "./public-site.module.css";
 
 type Heading = {
     language: PublicLanguage;
-    page?: PublicPage;
+    page: PublicPage;
     languageHref?: string;
     title: string;
     intro: ReactNode;

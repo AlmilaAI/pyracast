@@ -18,7 +18,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import backup, host, probe_origin_pull, restart_budget
+from deploy import host, offsite, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -28,6 +28,7 @@ APPLICATION_SERVICES = (
     "web",
     "worker",
     "background",
+    "links",
     "notifications",
     "dispatcher",
     "gateway",
@@ -40,7 +41,7 @@ STOPPED = ("missing", "exited", "created")
 # The services that consume the mail queue; deploy/compose.yaml runs each with one thread.
 MAIL_SERVICES = ("notifications",)
 # Their container check reads busy threads, so it is run again right before a stop.
-THREAD_SERVICES = ("worker", "background", *MAIL_SERVICES)
+THREAD_SERVICES = ("worker", "background", "links", *MAIL_SERVICES)
 # A failed check means a stuck thread; what else runs in `background` may be repeated.
 HEAL_STOP_SECONDS = 60
 # Kept after a heal's actions for the inspection that judges them.
@@ -243,11 +244,38 @@ def recorded(path: Path) -> dict[str, Any]:
     return content if isinstance(content, dict) else {}
 
 
+def check_offsite() -> None:
+    if not offsite.CONFIG.exists():
+        return
+    status = recorded(offsite.LAST)
+    now = time.time()
+    since = offsite.CONFIG.stat().st_mtime
+    if not 0 <= now - status.get("snapshot", since) <= offsite.MAX_AGE:
+        if not offsite.ALERT.exists() and report(
+            "pyracast_backup_failed", "ERROR", reason="offsite_overdue"
+        ):
+            offsite.ALERT.touch()
+        return
+    offsite.ALERT.unlink(missing_ok=True)
+    # A missing first drill gets one upload cycle. A monthly pass allows for a 31-day month.
+    passed = status.get("drill")
+    if passed is None:
+        if now - since <= offsite.MAX_AGE:
+            return
+    elif 0 <= now - passed <= 33 * 86400:
+        offsite.DRILL_ALERT.unlink(missing_ok=True)
+        return
+    if not offsite.DRILL_ALERT.exists() and report(
+        "pyracast_rehearsal_unhealthy", "WARNING", state="failed", step="offsite"
+    ):
+        offsite.DRILL_ALERT.touch()
+
+
 def check_backup_age() -> None:
-    # Hourly backups skip while a marker stands, so the bound also counts from a maintenance's end.
-    backed_up = host.minimum_age(recorded(host.LAST_BACKUP).get("mark"))
-    unblocked = host.minimum_age(recorded(host.LAST_RELEASE_BLOCK).get("mark"))
-    if min(backed_up, unblocked) > host.BACKUP_MAX_AGE_SECONDS:
+    frozen = host.release_blocked_since(host.RELEASE_BLOCKED.with_name("frozen-backup.json"))
+    if frozen is not None and time.time() - frozen > 1800:
+        report("pyracast_backup_failed", "ERROR", reason="frozen_backup_overdue")
+    if host.minimum_age(recorded(host.LAST_BACKUP).get("mark")) > host.BACKUP_MAX_AGE_SECONDS:
         report(
             "pyracast_backup_failed", "ERROR", reason="last_verified_backup_older_than_90_minutes"
         )
@@ -264,10 +292,6 @@ def check_content_sync(run: Run) -> None:
     mark = succeeded.get("mark") if isinstance(succeeded, dict) else None
     if host.minimum_age(mark) > host.CONTENT_SYNC_MAX_AGE_SECONDS:
         report("pyracast_content_sync_unhealthy", "WARNING", reason="stale_check")
-
-
-def record_release_block() -> None:
-    backup.write_atomically(host.LAST_RELEASE_BLOCK, json.dumps({"mark": host.clock_mark()}))
 
 
 def check_release_blocked() -> None:
@@ -722,14 +746,15 @@ def tell(run: Run, compose: list[str], notice: Notice) -> None:
 
 
 def check_delivery(run: Run, compose: list[str]) -> None:
-    if not delivery_due():
-        return
-    notices = delivery_notices(run, compose)
-    if isinstance(notices, UnreadableDelivery):
-        report("pyracast_delivery_unreadable", "WARNING", reason=str(notices.exit_status))
-        return
-    for notice in notices:
-        tell(run, compose, notice)
+    with host.release_lock(0) as locked:
+        if not locked or host.RELEASE_BLOCKED.exists() or not delivery_due():
+            return
+        notices = delivery_notices(run, compose)
+        if isinstance(notices, UnreadableDelivery):
+            report("pyracast_delivery_unreadable", "WARNING", reason=str(notices.exit_status))
+            return
+        for notice in notices:
+            tell(run, compose, notice)
 
 
 def certificate_validity(
@@ -778,11 +803,11 @@ def check_origin_pull(release: Path) -> None:
 
 def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("capacity", check_capacity)
+    run.step("offsite", check_offsite)
+    run.step("backup_age", check_backup_age)
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
-        run.step("release_block_mark", record_release_block)
         return {"state": "blocked"}
-    run.step("backup_age", check_backup_age)
     run.step("content_sync", check_content_sync, run)
     run.step("rehearsal", check_rehearsal)
     run.step("reboot_required", check_reboot_required)

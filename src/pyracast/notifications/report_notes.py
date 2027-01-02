@@ -40,8 +40,11 @@ def grid_text(limit: float, units: DisplayUnits) -> str:
     return _("Grid limit %(power)s") % {"power": f"{number}{NBSP}{units.ac_power}"}
 
 
-def grid_lines(day: ReportDay, units: DisplayUnits) -> list[str]:
+def trading_lines(day: ReportDay, units: DisplayUnits) -> list[str]:
     lines = []
+    if day.offer:
+        price = number_format(Decimal(str(day.offer["minimum"])), decimal_pos=2)
+        lines.append(_("Day-ahead · Lowest price %(price)s TL/MWh") % {"price": price})
     for start, end, limit in day.grid_limits:
         period = (
             f"{start:%d.%m %H:%M} \u2013 {end:%d.%m %H:%M}"
@@ -167,7 +170,7 @@ def unchecked_outages_line(report: ForecastReport) -> str:
     since = update_moment_text(
         report.outages_unchecked_since, timezone=report.timezone, today=report.days[0].day
     )
-    return _("Outages entered or changed after %(time)s could not be checked.") % {"time": since}
+    return _("Outage records were last checked at %(time)s.") % {"time": since}
 
 
 def stale_notice(report: ForecastReport) -> tuple[str, str]:
@@ -175,9 +178,9 @@ def stale_notice(report: ForecastReport) -> tuple[str, str]:
         return "", ""
     slot_at = report.days[-1].slot_at
     headline = (
-        _("Tomorrow\u2019s forecast could not be updated.")
+        _("Showing the previous forecast for tomorrow.")
         if report.days[0].slot_at is not None and report.days[0].slot_at != slot_at
-        else _("The forecast could not be updated.")
+        else _("Showing the previous forecast.")
     )
     if slot_at is None:
         return headline, ""
@@ -193,7 +196,7 @@ def update_status_line(day: ReportDay, *, timezone: str, today: date) -> str:
             when = update_moment_text(day.update_as_of, timezone=timezone, today=today)
             return pgettext(
                 "forecast mail update",
-                "Could not update. Showing the forecast as of %(when)s.",
+                "Showing the forecast as of %(when)s; the update was not completed.",
             ) % {"when": when}
-        return pgettext("forecast mail update", "Could not update.")
+        return pgettext("forecast mail update", "The update was not completed.")
     return ""

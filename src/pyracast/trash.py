@@ -57,6 +57,16 @@ from pyracast.incidents.models import (
     PriceStopSetting,
     StopDecision,
 )
+from pyracast.links.accounts import revoke_grants
+from pyracast.links.models import (
+    Device,
+    DeviceDay,
+    LinkedHour,
+    SourceAccount,
+    SourceGrant,
+    SourceInvite,
+    SourceReply,
+)
 from pyracast.metering.code_state import acceptance_matches, is_bin_reservation
 from pyracast.metering.models import (
     EicVerification,
@@ -104,6 +114,7 @@ from pyracast.method_forecasts.models import (
 from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    MailReturn,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -578,6 +589,28 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
 
 
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
+    grants = SourceGrant.objects.filter(plant=plant)
+    # Serialize purges of shared logins even when both grants were already revoked.
+    list(
+        SourceAccount.objects.filter(pk__in=grants.values("account_id"))
+        .select_for_update()
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    revoke_grants(grants)
+    _delete(SourceReply.objects.filter(grant__plant=plant), budget)
+    _delete(LinkedHour.objects.filter(grant__plant=plant), budget)
+    _delete(DeviceDay.objects.filter(device__grant__plant=plant), budget)
+    _delete_leaves_first(Device.objects.filter(grant__plant=plant), "replaces", budget)
+    _delete(SourceGrant.objects.filter(plant=plant), budget)
+    # A budget cut may have removed the last grant in a previous turn. Keep drafts.
+    _delete(
+        SourceAccount.objects.filter(workspace=None, secret=b"", sourcegrant__isnull=True)
+        .select_for_update(of=("self",))
+        .order_by("pk"),
+        budget,
+    )
+    _delete(SourceInvite.objects.filter(plant=plant), budget)
     _delete_plant_records(plant, budget)
     _delete(LastMailDay.objects.filter(plant=plant), budget)
     _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)
@@ -635,6 +668,7 @@ def _settle_transmissions(region: Region, budget: _Budget) -> None:
 def _delete_forecast_mail(region: Region, budget: _Budget) -> None:
     _settle_transmissions(region, budget)
     _delete(HealthFault.objects.filter(delivery__schedule__region=region), budget)
+    _delete(MailReturn.objects.filter(delivery__schedule__region=region), budget)
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete_leaves_first(
         NotificationDelivery.objects.filter(schedule__region=region), "predecessor", budget

@@ -20,7 +20,7 @@ import {
     type Performance,
 } from "./comparison-figures";
 import { useComparisonNames } from "./comparison-names";
-import { MissingCell } from "./comparison-scores";
+import { MissingCell } from "./missing-cell";
 import { HourToggle } from "./hour-toggle";
 import { ZeroPrice } from "./zero-price";
 import "./comparison.css";
@@ -76,10 +76,10 @@ function Interval({ row, clock }: { row: ComparisonInterval; clock: Clock }) {
                 </span>
             )}
             {row.curtailed && <span className="fine"> {t("curtailed")}</span>}
-            {row.zero_price && (
+            {(row.zero_price || row.rejected_price != null) && (
                 <span className="comparison-hour-difference">
                     {" "}
-                    <ZeroPrice />
+                    <ZeroPrice price={row.rejected_price} />
                 </span>
             )}
         </>

@@ -10,6 +10,7 @@ from django.utils.text import Truncator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext, override
 
+from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.delivery_health import Check, HealthReport, Scope, check
 from pyracast.orchestration.standing_faults import Notice
@@ -410,6 +411,17 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         "warning",
     ),
+    DOLLAR_RATE_UNREAD: Presentation(
+        gettext_lazy("Dollar rates not read"),
+        gettext_lazy(
+            "For a day some of the central bank's dollar rates have not been read. They are asked "
+            "for again by themselves; until then plants paid in dollars have no TL price on those "
+            "days. The server log names what the bank answered."
+        ),
+        gettext_lazy("Open market rates"),
+        "action",
+        "warning",
+    ),
     "official_schedule_incidents": Presentation(
         gettext_lazy("Official schedule collection incidents"),
         gettext_lazy(
@@ -417,6 +429,16 @@ PRESENTATION: Mapping[str, Presentation] = {
             "provider, revision, or schema error. Review affected scopes in Operations."
         ),
         gettext_lazy("Review official schedule incidents"),
+        "action",
+        "warning",
+    ),
+    "final_plan_incidents": Presentation(
+        gettext_lazy("Final plan collection incidents"),
+        gettext_lazy(
+            "Final KGÜP collection will retry automatically. "
+            "Check the affected units and the provider response."
+        ),
+        gettext_lazy("Review final plan incidents"),
         "action",
         "warning",
     ),
@@ -624,6 +646,8 @@ def action_url(key: str) -> str:
     scope = check(key).scope
     if scope.startswith("market_"):
         return reverse("admin:workspace_market_collection")
+    if scope == "dollar_rates":
+        return reverse("admin:workspace_market_rules")
     if scope == "forecast_past":
         return reverse("admin:workspace_plants")
     if scope == "grid":
@@ -717,6 +741,13 @@ MACHINERY: Mapping[str, Machinery] = {
         "action",
         "warning",
     ),
+    "plant_link": Machinery(
+        gettext_lazy("Plant links need attention"),
+        gettext_lazy("Check account access, the last reading and calls waiting for quota."),
+        None,
+        "action",
+        "warning",
+    ),
     "dispatch": Machinery(
         gettext_lazy("Dispatcher phases needing attention"),
         gettext_lazy("Scheduled work has stopped running."),
@@ -764,6 +795,7 @@ def _machinery_checks(report: HealthReport, placement: ConsolePlacement) -> list
         "unconsumed_queues": len(report.unconsumed_queues),
         "missing_queues": len(report.missing_queues),
         "dispatch": len(phases),
+        "plant_link": len(report.link_issues),
         "dead_letters": report.dead_letters,
         "heavy_statement": int(report.heavy_statement is not None),
     }

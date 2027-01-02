@@ -9,9 +9,15 @@ from pyracast.accounts.retention import (
     purge_ended_support_visits,
     reclaim_abandoned_signups,
 )
+from pyracast.links.installers import expire_disabled_setup
+from pyracast.links.storage import purge_replies
 from pyracast.method_forecasts.stop_light import purge_old_light
 from pyracast.notifications.outbox import purge_finished_mail
-from pyracast.notifications.retention import trim_rendered_mail
+from pyracast.notifications.retention import (
+    close_unlisted_addresses,
+    purge_closed_unreachable,
+    trim_rendered_mail,
+)
 from pyracast.outreach.comparisons import drop_unused_comparisons
 from pyracast.outreach.proof_lifecycle import (
     erase_closed_proof_requests,
@@ -48,6 +54,8 @@ def _erase_proof_requests(cutoff: datetime, limit: int) -> int:
 # How long each kind of row is kept after it ended: the owner's privacy decision, changed only
 # with the owner.
 RETENTION = (
+    Retention("plant_setup", timedelta(0), expire_disabled_setup),
+    Retention("source_replies", timedelta(days=35), purge_replies),
     Retention("abandoned_production_imports", timedelta(0), expire_abandoned_production_imports),
     Retention("sessions", timedelta(0), end_expired_sessions),
     Retention("abandoned_signups", timedelta(days=7), reclaim_abandoned_signups),
@@ -59,6 +67,8 @@ RETENTION = (
     Retention("finished_mail", timedelta(days=7), purge_finished_mail),
     Retention("closed_invitations", timedelta(days=90), purge_closed_invitations),
     Retention("rendered_reminder_mail", timedelta(days=90), trim_rendered_mail),
+    Retention("unlisted_unreachable_addresses", timedelta(0), close_unlisted_addresses),
+    Retention("closed_unreachable_addresses", timedelta(days=90), purge_closed_unreachable),
     Retention("satellite_light", timedelta(days=150), purge_old_light),
     Retention("ended_support_visits", timedelta(days=730), purge_ended_support_visits),
 )

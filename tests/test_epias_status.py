@@ -12,6 +12,7 @@ from pyracast.metering.status import (
 )
 from pyracast.plants.models import Plant
 from tests.support.epias import PLANT
+from tests.support.immutable_rows import replace_rows
 from tests.support.meter_periods import seed_activation
 from tests.support.plant_api import setup_plant
 
@@ -157,7 +158,9 @@ def test_console_reading_days_follow_the_enabled_meter_period_independently_of_b
     assert config is not None
     pair = (config, link)
     if state == "generation":
-        PlantConfiguration.objects.filter(pk=config.pk).update(measurement_basis="ac_generation")
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=config.pk), measurement_basis="ac_generation"
+        )
         config.refresh_from_db()
     acquisition(
         pair,
@@ -206,7 +209,7 @@ def test_console_shows_collected_days_in_both_languages_for_each_basis(
 
     system, plant = make_plant(monkeypatch)
     config = plant.current_configuration
-    PlantConfiguration.objects.filter(pk=config.pk).update(measurement_basis=basis)
+    replace_rows(PlantConfiguration.objects.filter(pk=config.pk), measurement_basis=basis)
     config.refresh_from_db()
     pair = config, provider(system, plant)
     acquisition(pair, complete=True)
@@ -227,7 +230,7 @@ def test_console_counts_only_local_days_since_production_began() -> None:
     link = source.connect()
     config = source.plant.current_configuration
     assert config is not None
-    PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
+    replace_rows(PlantConfiguration.objects.filter(pk=config.pk), timezone="UTC")
     config.refresh_from_db()
     first = config.production_start
     cutoff = datetime.combine(first, time(12), UTC)

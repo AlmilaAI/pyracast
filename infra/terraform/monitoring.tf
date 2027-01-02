@@ -82,7 +82,7 @@ locals {
   # names the line field whose values are rate-limited apart, shown in the mail as label_title.
   # labels names several, of which `notice` numbers each mail; content is then the whole mail.
   operations_alerts = {
-    backup            = { event = "pyracast_backup_failed", description = "A database backup failed, or none was verified within 90 minutes of the last one or of a maintenance's end." }
+    backup            = { event = "pyracast_backup_failed", description = "A database backup failed or the latest verified snapshot is over 90 minutes old, including time in maintenance." }
     backup_setting    = { event = "pyracast_backup_setting_invalid", description = "daily_backups in the host configuration is neither true nor false; an hourly backup run ends failed." }
     backup_daily_copy = { event = "pyracast_backup_daily_copy_failed", description = "The hourly backup succeeded, but its daily copy failed." }
     content_sync      = { event = "pyracast_content_sync_unhealthy", description = "The content sync timer is inactive or has not completed a successful check within ten minutes." }
@@ -283,7 +283,7 @@ resource "google_logging_metric" "unhandled_errors" {
   filter = join(" AND ", [
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
-    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher)-[0-9]+$\"",
+    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|links|notifications|dispatcher)-[0-9]+$\"",
     "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request ([{]\\\"message\\\": \\\")?Internal Server Error|dramatiq[.]|gunicorn[.]error ([{]\\\"message\\\": \\\")?Worker |pyracast[.]accounts[.]audit (security_line_failed |[{]\\\"event\\\": \\\"security_line_failed\\\")|pyracast[.]uncaught )\"",
   ])
 
@@ -488,7 +488,7 @@ locals {
   security_log_filter = join(" AND ", [
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
-    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher|migrate)-([0-9]+|run-[0-9a-f]+)$\"",
+    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|links|notifications|dispatcher|migrate)-([0-9]+|run-[0-9a-f]+)$\"",
     "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} [A-Z]+ pyracast[.]security \"",
   ])
 }

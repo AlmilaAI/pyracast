@@ -51,6 +51,7 @@ from pyracast.background.deadlines import ACTORS, PUBLISH_BATCH
 from pyracast.background.lease import carries, expired, release, take
 from pyracast.background.retry_policy import MAIL
 from pyracast.encryption import secret_cipher
+from pyracast.links.installers import compose_installer_mail
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -64,6 +65,7 @@ from pyracast.notifications.first_email import record_step_mail
 from pyracast.notifications.mail_queue import (
     WAITING_OUTBOUND,
     WORKSPACE_KINDS,
+    WORKSPACE_MAIL,
     MailTier,
     ScopedMail,
     due_outbound,
@@ -73,6 +75,7 @@ from pyracast.notifications.mail_queue import (
     scoped_mail,
 )
 from pyracast.notifications.transmitting import sender_at_work
+from pyracast.notifications.unreachable import record_told
 from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
 from pyracast.plants.approval import locked_plant_id
 from pyracast.regions.models import Region
@@ -117,14 +120,14 @@ def _prioritized(
         return ids
     if respect_forecasts and preceding_work_due(MailTier.PERSONAL_MAIL, now):
         return ids
-    other_personal = rows.exclude(kind__in=WAITING_ACCOUNT_MAIL).exclude(kind__in=WORKSPACE_KINDS)
+    other_personal = rows.exclude(kind__in=WAITING_ACCOUNT_MAIL).exclude(WORKSPACE_MAIL)
     ids.extend(
         other_personal.order_by("available_at", "pk").values_list("pk", flat=True)[
             : limit - len(ids)
         ]
     )
     if len(ids) < limit:
-        notices = rows.filter(kind__in=WORKSPACE_KINDS)
+        notices = rows.filter(WORKSPACE_MAIL)
         internal = not notices.filter(internal_mail=False).exists()
         if internal and (
             ids
@@ -160,7 +163,7 @@ def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> 
 def _lock_workspace(mail_id: int) -> Tenant | None:
     workspace_id = (
         scoped_mail()
-        .filter(pk=mail_id, kind__in=WORKSPACE_KINDS)
+        .filter(WORKSPACE_MAIL, pk=mail_id)
         .values_list("workspace_key", flat=True)
         .first()
     )
@@ -237,6 +240,11 @@ def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: dat
         WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(delivery_status=delivery)
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
         record_step_mail(mail)
+    if mail.kind == OutboundMailKind.ADDRESS_UNREACHABLE and status in (
+        OutboundMailStatus.SENT,
+        OutboundMailStatus.UNCERTAIN,
+    ):
+        record_told(mail, now)
     _report(mail)
 
 
@@ -308,7 +316,11 @@ def _claim(
         if mail.kind in ROLE_MAIL and role_change_to_tell(mail) is None:
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.SUBJECT_UNAVAILABLE, now)
             return None
-        tier = mail_tier(mail.kind, internal=bool(tenant and tenant.is_internal))
+        tier = mail_tier(
+            mail.kind,
+            internal=bool(tenant and tenant.is_internal),
+            installer=_installer_request(mail),
+        )
         if (respect_forecasts or tier == MailTier.INTERNAL_NOTICE) and preceding_work_due(
             tier, now
         ):
@@ -355,8 +367,14 @@ def _signup_code_budget_exhausted(clock: Callable[[], datetime]) -> str | None:
     return None
 
 
+def _installer_request(mail: OutboundMail) -> bool:
+    return mail.kind == OutboundMailKind.ACCOUNT_CONNECTED and "subject_id" in mail.context
+
+
 @sensitive_variables()
 def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | OutboundMailError:
+    if _installer_request(mail):
+        return compose_installer_mail(mail, now)
     if mail.invitation_id is not None:
         return compose_invitation(mail.invitation_id, mail.language, now)
     if mail.kind in EVENT_MAIL:
@@ -444,7 +462,7 @@ def _lock_for_transmission(mail_id: int, now: datetime) -> tuple[OutboundMail | 
             plant_id=plant_id,
             audit_event__region_id=region_id,
         )
-    elif kind in WORKSPACE_KINDS:
+    elif kind in WORKSPACE_KINDS or kind == OutboundMailKind.ACCOUNT_CONNECTED:
         _lock_workspace(mail_id)
     return rows.filter(kind=kind).select_for_update(of=("self",)).first(), beside
 
@@ -694,6 +712,8 @@ def settle_interrupted_mail(now: datetime) -> None:
     sending = OutboundMail.objects.filter(status=OutboundMailStatus.SENDING)
     marked = sending.filter(transmit_started_at__isnull=False)
     invitations = list(marked.values_list("invitation_id", flat=True))
+    for notice in marked.filter(kind=OutboundMailKind.ADDRESS_UNREACHABLE):
+        record_told(notice, now)
     marked.update(
         status=OutboundMailStatus.UNCERTAIN,
         last_error=OutboundMailError.INTERRUPTED_SEND,

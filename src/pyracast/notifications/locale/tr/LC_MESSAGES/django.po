@@ -78,6 +78,12 @@ msgstr "%(date)s: tahmin verisi yok."
 msgid "%(date)s: the recorded outage is not included."
 msgstr "%(date)s: kayıtlı kesinti dahil değildir."
 
+#, python-format
+msgid "%(firm)s asks you to set up or check read-only access in FusionSolar."
+msgstr ""
+"%(firm)s, FusionSolar’da salt okuma erişimini kurmanızı veya kontrol "
+"etmenizi istiyor."
+
 msgid "%(plant)s is approved"
 msgstr "%(plant)s onaylandı"
 
@@ -89,6 +95,9 @@ msgstr "%(plant)s onaylanmadı"
 
 msgid "%(plant)s will be deleted permanently"
 msgstr "%(plant)s kalıcı olarak silinecek"
+
+msgid "%(plant)s: forecast for %(date)s in preparation · %(workspace)s"
+msgstr "%(plant)s: %(date)s tahmini hazırlanıyor · %(workspace)s"
 
 #, python-format
 msgid "%(plant)s: forecast for %(date)s is incomplete · %(workspace)s"
@@ -103,8 +112,8 @@ msgid "%(plant)s: generation forecast"
 msgstr "%(plant)s: üretim tahmini"
 
 #, python-format
-msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
-msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
+msgid "%(plant)s: no forecast for %(date)s in this email · %(workspace)s"
+msgstr "%(plant)s: bu e-postada %(date)s tahmini yok · %(workspace)s"
 
 #, python-format
 msgid "%(plant)s: the forecast email needs one step from you"
@@ -164,6 +173,13 @@ msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
 msgid "Add EIC code"
 msgstr "EIC kodunu ekle"
 
+#, python-format
+msgid ""
+"Add another recipient first: nobody else receives the forecast of "
+"%(plants)s."
+msgstr ""
+"Önce başka bir alıcı ekleyin: %(plants)s tahminini başka kimse almıyor."
+
 msgid "Add your EIC code; we fetch your production from the market meter."
 msgstr "EIC kodunuzu ekleyin; üretiminizi piyasa sayacınızdan biz alırız."
 
@@ -193,6 +209,12 @@ msgstr "15:30 ile 20:00 arası"
 msgid "Blocked by uncertain prior email"
 msgstr "Belirsiz önceki e-posta nedeniyle durduruldu"
 
+#, python-format
+msgid "Calculated with %(days)s day of the plant's production."
+msgid_plural "Calculated with %(days)s days of the plant's production."
+msgstr[0] "Santralin %(days)s günlük üretimiyle hesaplandı."
+msgstr[1] "Santralin %(days)s günlük üretimiyle hesaplandı."
+
 msgid "Change no longer material"
 msgstr "Değişiklik artık eşik altında"
 
@@ -219,6 +241,13 @@ msgstr "Listeden seçin"
 msgid "Choose one of the hours in the list."
 msgstr "Listedeki saatlerden birini seçin."
 
+msgid "Choose plants"
+msgstr "Santralleri seç"
+
+#, python-format
+msgid "Choose which plants to connect for %(firm)s."
+msgstr "%(firm)s için bağlanacak santralleri seçin."
+
 msgid "Choose who receives the forecast email."
 msgstr "Tahmin e-postasının alıcılarını belirleyin."
 
@@ -233,15 +262,6 @@ msgstr "Bilgileri düzelt"
 
 msgid "Correct the details and send the plant for approval again."
 msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
-
-msgctxt "forecast mail update"
-msgid "Could not update."
-msgstr "Güncellenemedi."
-
-#, python-format
-msgctxt "forecast mail update"
-msgid "Could not update. Showing the forecast as of %(when)s."
-msgstr "Güncellenemedi. %(when)s itibarıyla tahmin gösteriliyor."
 
 msgid "Covered by scheduled forecast email"
 msgstr "Planlı tahmin e-postasıyla karşılandı"
@@ -263,6 +283,10 @@ msgstr "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmed
 msgid "Date"
 msgstr "Tarih"
 
+#, python-format
+msgid "Day-ahead · Lowest price %(price)s TL/MWh"
+msgstr "GÖP · En düşük fiyat %(price)s TL/MWh"
+
 msgid "Decision"
 msgstr "Karar"
 
@@ -275,8 +299,18 @@ msgstr "Kalıcı olarak silineceği zaman"
 msgid "Do not send again"
 msgstr "Tekrar gönderilmesin"
 
+msgid "End the active support visit before recording returned emails."
+msgstr ""
+"Geri dönen e-postaları kaydetmeden önce açık destek ziyaretini bitirin."
+
 msgid "End time"
 msgstr "Bitiş saati"
+
+msgid "Enter a day between the email and today."
+msgstr "E-postanın gittiği gün ile bugün arasında bir gün girin."
+
+msgid "Enter a reason."
+msgstr "Bir gerekçe girin."
 
 msgid "Enter the grid export limit"
 msgstr "Şebekeye veriş sınırını gir"
@@ -331,6 +365,12 @@ msgstr "%(start)s itibarıyla"
 msgid "Full outage"
 msgstr "Tam kesinti"
 
+msgid "FusionSolar connection request"
+msgstr "FusionSolar bağlantı talebi"
+
+msgid "FusionSolar plants are ready to match"
+msgstr "FusionSolar santralleri bulundu"
+
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
 
@@ -351,15 +391,18 @@ msgid "Hourly values"
 msgstr "Saatlik değerler"
 
 #, python-format
-msgid "If it becomes ready, we will email you again by %(time)s."
-msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
+msgid "If it is completed by %(time)s, a new email follows."
+msgstr "%(time)s öncesinde tamamlanırsa yeni e-posta gelir."
 
 #, python-format
-msgid "If it is completed, a new email follows by %(time)s."
-msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
+msgid "If it is ready by %(time)s, we will email you again."
+msgstr "%(time)s öncesinde hazır olursa yeniden e-posta göndeririz."
 
 msgid "If someone else prepares the bids or the plan, add their address too."
 msgstr "Teklifi veya KGÜP'ü başkası hazırlıyorsa onun adresini de ekleyin."
+
+msgid "If the address is no longer used, take it off the forecast list."
+msgstr "Artık kullanılmıyorsa tahmin listesinden çıkarın."
 
 msgid "If the forecast changes, a new email follows."
 msgstr "Tahmin değişirse yeni e-posta gelir."
@@ -443,25 +486,50 @@ msgctxt "forecast mail latest production"
 msgid "Latest usable production: %(day)s"
 msgstr "Son kullanılabilir üretim: %(day)s"
 
+#, python-format
+msgid "No email reaches %(domain)s"
+msgstr "%(domain)s adreslerine e-posta ulaşmıyor"
+
+msgid "No email reaches any address of this domain. Ask your IT team."
+msgstr ""
+"Bu alan adındaki adreslerin hiçbirine e-posta ulaşmıyor. Bilgi işlem "
+"ekibinize sorun."
+
 msgid "No export"
 msgstr "Veriş yok"
-
-msgid "No forecast can be made for this plant yet; its page says why."
-msgstr ""
-"Bu santral için henüz tahmin yapılamıyor; nedeni santral sayfasında yazıyor."
 
 msgid "No forecast data for this day."
 msgstr "Bu gün için tahmin verisi yok."
 
+msgid "No forecast is made for this plant now; its page says why."
+msgstr ""
+"Bu santral için şu an tahmin yapılmıyor; nedeni santral sayfasında yazıyor."
+
 msgid "No registered plant was found for the entered EIC code. Check it."
 msgstr "Girilen EIC koduyla kayıtlı santral bulunamadı. Kontrol edin."
+
+msgid "No such mailbox"
+msgstr "Böyle bir posta kutusu yok"
 
 msgid "Nobody receives forecast emails for %(plant)s now."
 msgstr "Artık %(plant)s santralinin tahmin e-postalarını kimse almıyor."
 
 #, python-format
+msgid "Nobody receives the forecast of %(plants)s at the moment."
+msgstr "%(plants)s tahmini şu anda kimseye ulaşmıyor."
+
+msgid "Offer (lots)"
+msgstr "Teklif (lot)"
+
+#, python-format
 msgid "On %(day)s between %(start)s–%(end)s, output reached %(power)s."
 msgstr "%(day)s %(start)s–%(end)s arasında %(power)s üretildi."
+
+#, python-format
+msgid ""
+"On %(day)s the receiving server reported that the address %(address)s does "
+"not exist."
+msgstr "Karşı sunucu %(day)s %(address)s adresinin bulunmadığını bildirdi."
 
 #, python-format
 msgid "Only %(panels)s of panel capacity in service"
@@ -488,6 +556,9 @@ msgstr "Santrali aç"
 msgid "Open plant in Pyracast"
 msgstr "Santrali Pyracast'te aç"
 
+msgid "Open request"
+msgstr "Talebi aç"
+
 msgid "Open technical details"
 msgstr "Teknik bilgileri aç"
 
@@ -502,9 +573,8 @@ msgid "Open workspace"
 msgstr "Çalışma alanını aç"
 
 #, python-format
-msgid "Outages entered or changed after %(time)s could not be checked."
-msgstr ""
-"%(time)s sonrasında girilen veya değiştirilen kesintiler kontrol edilemedi."
+msgid "Outage records were last checked at %(time)s."
+msgstr "Kesinti kayıtları en son %(time)s itibarıyla kontrol edildi."
 
 msgid "Partial outage"
 msgstr "Kısmi kesinti"
@@ -553,12 +623,19 @@ msgstr "Gün boyunca tekrar gönderilsin"
 msgid "Send again until 15:30"
 msgstr "15:30'a kadar tekrar gönderilsin"
 
-#, python-format
-msgid "Sent late (due at %(time)s)."
-msgstr "Geç gönderildi (planlanan saat %(time)s)."
-
 msgid "Set up the forecast email"
 msgstr "Tahmin e-postasını ayarla"
+
+#, python-format
+msgctxt "forecast mail update"
+msgid "Showing the forecast as of %(when)s; the update was not completed."
+msgstr "%(when)s tahmini gösteriliyor; güncelleme tamamlanamadı."
+
+msgid "Showing the previous forecast for tomorrow."
+msgstr "Yarın için önceki tahmin gösteriliyor."
+
+msgid "Showing the previous forecast."
+msgstr "Önceki tahmin gösteriliyor."
 
 msgid "Someone stopped the forecast emails for %(plant)s."
 msgstr "%(plant)s santralinin tahmin e-postaları bir adres için durduruldu."
@@ -588,8 +665,12 @@ msgid ""
 msgstr ""
 "Tahmin sütunu, santralin durması beklenen düşük fiyatlı saatlerde sıfır."
 
-msgid "The forecast could not be updated."
-msgstr "Tahmin güncellenemedi."
+#, python-format
+msgid "The forecast email did not reach %(count)s recipients"
+msgstr "Tahmin e-postası %(count)s alıcıya ulaşmadı"
+
+msgid "The forecast email did not reach a recipient"
+msgstr "Tahmin e-postası bir alıcıya ulaşmadı"
 
 msgid "The forecast email is switched on for each plant."
 msgstr "Tahmin e-postası her santral için açıldı."
@@ -601,6 +682,11 @@ msgstr "Tahmin e-postası açıldı."
 msgid "The forecast emails will keep coming after %(day)s."
 msgstr "Tahmin e-postaları %(day)s gününden sonra da gelmeye devam edecek."
 
+msgid ""
+"The forecast follows once the weather data at the plant's location is "
+"complete."
+msgstr "Santralin konumundaki hava verisi tamamlanınca tahmin hazırlanır."
+
 #, python-format
 msgctxt "forecast mail update lead"
 msgid ""
@@ -609,35 +695,13 @@ msgid ""
 msgstr ""
 "%(day)s tahmini güncellendi; %(previous_time)s e-postasının yerine geçer."
 
-#, python-format
-msgctxt "forecast mail update lead"
-msgid ""
-"The forecast for %(day)s was updated. If you received the %(previous_time)s "
-"email, use this one instead."
-msgstr ""
-"%(day)s tahmini güncellendi. %(previous_time)s e-postası size ulaştıysa onun"
-" yerine bunu kullanın."
-
-msgid ""
-"The forecast is corrected with production up to that day. Until newer data "
-"arrives, it can become less accurate."
-msgstr ""
-"Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene "
-"kadar doğruluğu azalabilir."
+msgid "The forecast updates automatically as new production data arrives."
+msgstr "Yeni üretim verisi geldikçe tahmin otomatik güncellenir."
 
 #, python-format
 msgctxt "forecast mail update lead"
 msgid "The forecast was updated and replaces the %(previous_time)s email."
 msgstr "Tahmin güncellendi; %(previous_time)s e-postasının yerine geçer."
-
-#, python-format
-msgctxt "forecast mail update lead"
-msgid ""
-"The forecast was updated. If you received the %(previous_time)s email, use "
-"this one instead."
-msgstr ""
-"Tahmin güncellendi. %(previous_time)s e-postası size ulaştıysa onun yerine "
-"bunu kullanın."
 
 #, python-format
 msgid ""
@@ -649,10 +713,17 @@ msgstr ""
 "%(contact)s"
 
 msgid ""
-"The last production record is from %(day)s. Upload a new file to keep the "
-"forecast close."
+"The last production record is from %(day)s. Upload the current production "
+"file; the forecast adjusts to the new production."
 msgstr ""
-"Son üretim kaydı %(day)s. Yeni dosyayı yüklerseniz tahmin yeniden güçlenir."
+"Son üretim kaydı %(day)s. Güncel üretim dosyasını yükleyin; tahmin yeni "
+"üretime göre ayarlanır."
+
+msgid "The mailbox is full or slow"
+msgstr "Posta kutusu dolu veya yavaş"
+
+msgid "The other recipients keep receiving the forecast."
+msgstr "Diğer alıcılara gönderim sürüyor."
 
 #, python-format
 msgid "The plant counts as running again from %(time)s today."
@@ -716,8 +787,18 @@ msgstr ""
 "Santral dün %(time)s sonrasında akşama kadar üretmedi. Üretim yeniden "
 "başladı mı?"
 
+msgid "The receiving servers reported that these addresses do not exist."
+msgstr "Karşı sunucular bu adreslerin bulunmadığını bildirdi."
+
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
+
+msgid "The server refused our email"
+msgstr "Sunucu e-postamızı geri çevirdi"
+
+msgctxt "forecast mail update"
+msgid "The update was not completed."
+msgstr "Güncelleme tamamlanamadı."
 
 msgid ""
 "The workspace administrators choose the send time, the updates and the "
@@ -738,9 +819,24 @@ msgstr ""
 "Durdurmayı siz istemediyseniz çalışma alanı yöneticinizden yeniden açmasını "
 "isteyin. Yöneticiye haber verdik."
 
+msgid "This address was decided on meanwhile. Nothing was changed."
+msgstr "Bu adres için bu arada karar verildi. Hiçbir şey değişmedi."
+
+msgid "This address was not on that email of the last seven days."
+msgstr "Bu adres, son yedi günün bu e-postasında yoktu."
+
+msgid "This email carries the %(time)s forecast; the latest is in Pyracast."
+msgstr "Bu e-postada %(time)s tahmini var; en güncel hâli Pyracast'te."
+
 #, python-format
 msgid "This email carries them again after %(days)s days."
 msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
+
+msgid "This email has no forecast for tomorrow."
+msgstr "Bu e-postada yarının tahmini yok."
+
+msgid "This email has no forecast for tomorrow; the latest is in Pyracast."
+msgstr "Bu e-postada yarının tahmini yok; en güncel hâli Pyracast'te."
 
 #, python-format
 msgid "This is not possible with %(count)d station out."
@@ -759,6 +855,12 @@ msgid ""
 msgstr ""
 "Bu son tahmin e-postasıdır; %(next_day)s gününü kapsar. Sonraki günlerin "
 "tahminini sizin hazırlamanız gerekir. Sorularınız için: %(contact)s"
+
+msgid ""
+"This person can still open your workspace. If they have left the company, "
+"remove them."
+msgstr ""
+"Bu kişi çalışma alanınıza hâlâ girebilir. Şirketten ayrıldıysa çıkarın."
 
 #, python-format
 msgid "Times in %(offset)s"
@@ -779,30 +881,18 @@ msgstr ""
 "Bugünün tahmini güncellendi; %(previous_time)s e-postasının yerine geçer. "
 "Yarın aynı."
 
-#, python-format
-msgctxt "forecast mail update lead"
-msgid ""
-"Today's forecast was updated. If you received the %(previous_time)s email, "
-"use this one instead. Tomorrow is unchanged."
-msgstr ""
-"Bugünün tahmini güncellendi. %(previous_time)s e-postası size ulaştıysa onun"
-" yerine bunu kullanın. Yarın aynı."
-
 msgid "Tomorrow"
 msgstr "Yarın"
+
+msgid "Tomorrow's forecast is being prepared."
+msgstr "Yarının tahmini hazırlanıyor."
 
 msgid "Tomorrow's forecast is incomplete"
 msgstr "Yarının tahmini eksik"
 
-msgid "Tomorrow's forecast is not ready yet."
-msgstr "Yarının tahmini henüz hazır değil."
-
 #, python-format
 msgid "Tomorrow: %(value)s %(unit)s"
 msgstr "Yarın: %(value)s %(unit)s"
-
-msgid "Tomorrow’s forecast could not be updated."
-msgstr "Yarının tahmini güncellenemedi."
 
 msgid "Türkiye time"
 msgstr "Türkiye saatiyle"
@@ -817,20 +907,18 @@ msgstr "Güncelleniyor"
 msgid "Upload production file"
 msgstr "Üretim dosyası yükle"
 
+#, python-brace-format
 msgid ""
-"Upload your past production file. It should cover at least the last three "
-"weeks of hourly production. A file of three months or longer also shows your"
-" past days in Comparison."
+"Upload your past production file. Include at least the last {days} days of "
+"hourly production (ideally 3 weeks). A file of three months or longer also "
+"shows your past days in Comparison."
 msgstr ""
-"Geçmiş üretim dosyanızı yükleyin. Dosyada en az son üç haftanın saatlik "
-"üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi "
-"Karşılaştırma'da da gösterir."
+"Geçmiş üretim dosyanızı yükleyin. Dosyada en az son {days} günün saatlik "
+"üretimi olsun (önerimiz 3 hafta). Üç ay ve daha uzun bir dosya geçmiş "
+"günlerinizi Karşılaştırma'da da gösterir."
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"
-
-msgid "Waiting for weather data at the plant's location."
-msgstr "Santralin konumu için hava verileri bekleniyor."
 
 msgid "Which ones are back?"
 msgstr "Hangileri döndü?"

@@ -52,7 +52,7 @@ export function TomorrowFile({
         notice: parts.map((part) => part.text).join(" · "),
         file: file("all_plants"),
         previous: t("tomorrowPrevious"),
-        provisional: t("tomorrowProvisional"),
+        provisional: (days: number) => t("tomorrowProvisional", { days }),
         incomplete: t("fileIncomplete"),
         none: t("fileNone"),
         unreadable: t("fileUnreadable"),

@@ -60,6 +60,7 @@ from pyracast.notifications.regular_plan import (
     plan_regular,
     record_possibly_sent,
 )
+from pyracast.notifications.unreachable import close_unlisted
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, active_region, approved_at_current_revision
 
@@ -470,6 +471,8 @@ def configure_reminders(
             schedule.revision += 1
             schedule.save()
             record_schedule_update(actor, schedule, Resolved(planned, members, addresses))
+        if rows:
+            close_unlisted(tenant_id, now)
         if leaves_now:
             plan_regular(schedule, now, now, addresses, recipient_refusal(addresses, limit))
         return schedule

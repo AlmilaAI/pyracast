@@ -156,6 +156,7 @@ def load(path: Path) -> HostConfig:
 IMAGE_KEYS = ("BACKEND_IMAGE", "WEB_IMAGE", "GATEWAY_IMAGE", "POSTGRES_IMAGE", "RABBITMQ_IMAGE")
 SECRET_FILES = {
     "RUNTIME_ENV_FILE": "runtime.env",
+    "LINKS_ENV_FILE": "links.env",
     "BROKER_ENV_FILE": "broker.env",
     "DATABASE_ENV_FILE": "database.env",
     "MIGRATION_ENV_FILE": "migration.env",
@@ -169,10 +170,17 @@ RELEASE_KEYS = (
     "GATEWAY_ROUTES",
     "ORIGIN_PULL_CA",
 )
-# Defaults in deploy/compose.yaml that only the smoke changes.
-COMPOSE_DEFAULTS = ("HTTP_BIND", "HTTPS_BIND", "LOCAL_HTTPS_BIND", "DATA_ROOT")
+# Optional Compose overrides, including the web feature switch.
+COMPOSE_DEFAULTS = (
+    "HTTP_BIND",
+    "HTTPS_BIND",
+    "LOCAL_HTTPS_BIND",
+    "DATA_ROOT",
+    "PYRACAST_PLANT_LINKS",
+)
 
 RUNTIME_ROLE = "pyracast_app"
+LINKS_ROLE = "pyracast_links"
 OWNER_ROLE = "pyracast_owner"
 BROKER_USER = "pyracast"
 APPLICATION_PREFIXES = ("PYRACAST_", "PG", "EPIAS_")
@@ -216,6 +224,7 @@ RUNTIME_SETTINGS = frozenset(
         "PYRACAST_OUTREACH_CLIENT_SECRET",
         "PYRACAST_OUTREACH_FROM_EMAIL",
         "PYRACAST_OUTREACH_REFRESH_TOKEN",
+        "PYRACAST_PLANT_LINKS",
         "PYRACAST_PRICE_STOP_PAST",
         "PYRACAST_SECRET_KEY",
         "PYRACAST_SECRET_KEY_FALLBACKS",

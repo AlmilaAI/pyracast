@@ -1,0 +1,14 @@
+[Unit]
+Description=Rebuild the recorded release and verify the newest offsite backup
+ConditionPathExists=%h/.config/pyracast-offsite/store.json
+ConditionPathExists=%h/.config/pyracast-offsite/identity
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/pyracast-offsite
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin GIT_TERMINAL_PROMPT=0
+ExecStartPre=/usr/bin/git pull --ff-only origin main
+ExecStart=%h/.local/bin/uv run --locked --with boto3==1.45.11 python -m scripts.rehearse_offsite
+Nice=10
+UMask=0077
+TimeoutStartSec=2h

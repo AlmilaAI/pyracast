@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
+from wsgiref.simple_server import make_server
 
 import pytest
 import yaml
@@ -242,11 +243,29 @@ def test_the_background_container_has_threads_for_live_and_past_weather_at_once(
     assert worker + others + lanes + past + live <= service["pids_limit"]
 
 
-def test_the_containers_fit_a_host_of_eight_gibibytes() -> None:
-    limits = [service["mem_limit"] for service in compose_services().values()]
+def test_the_background_container_has_memory_for_its_program_and_all_its_readers() -> None:
+    service = compose_services()["background"]
+    (tmpfs,) = service["tmpfs"]
+    temporary = int(tmpfs.rpartition("size=")[2].removesuffix("m"))
+    # MiB, the most that the kernel found when 1024 were too few: 1021 for the program, before its
+    # threads shared two arenas, and 215 for a reader.
+    program, reader = 1021, 215
+    # A reader of past weather takes about 100; each point has one and live weather another.
+    past = background_admission.WEATHER_POINTS * 100
 
-    # Such a host has 7934 MiB; the system, Docker and one-off commands took up to 1300 of them.
-    assert sum(int(limit.removesuffix("m")) for limit in limits) <= 7934 - 1300
+    assert service["environment"]["MALLOC_ARENA_MAX"] == "2"
+    assert program + past + reader + temporary <= int(service["mem_limit"].removesuffix("m"))
+
+
+def test_the_containers_fit_the_host_that_terraform_sets_up() -> None:
+    limits = [service["mem_limit"] for service in compose_services().values()]
+    machine = terraform_block(TERRAFORM / "variables.tf", 'variable "machine_type"')
+    # MiB that the system of each host sees.
+    memory = {"e2-standard-2": 7934, "e2-standard-4": 15985}
+    (host,) = (size for name, size in memory.items() if f'"{name}"' in machine)
+
+    # The system, Docker and one-off commands took up to 1300 of them.
+    assert sum(int(limit.removesuffix("m")) for limit in limits) <= host - 1300
 
 
 def test_the_worker_command_takes_a_liveness_directory(tmp_path: Path) -> None:
@@ -370,12 +389,13 @@ def test_release_drains_every_application_service_within_its_stop_grace_period()
     services = compose_services()
     application = long_running_services() - SUPPORT_SERVICES - EDGE_SERVICES
 
-    assert stop_groups("stop_application") == drain
-    assert sorted(name for _, group in drain for name in group) == sorted(application)
+    cleanup = stop_groups("stop_application")
+    assert sorted(name for _, group in cleanup for name in group) == sorted(application)
+    assert drain == [(timeout, group) for timeout, group in cleanup if group != ("web",)]
     assert sorted(name for _, group in light for name in group) == sorted(
         application - {"api", "web"}
     )
-    for timeout, group in drain + light:
+    for timeout, group in cleanup + light:
         for name in group:
             assert timeout == seconds(services[name]["stop_grace_period"]), name
 
@@ -502,6 +522,7 @@ def test_only_the_lines_of_the_containers_that_run_the_application_count_as_secu
         "api",
         "worker",
         "background",
+        "links",
         "notifications",
         "dispatcher",
         "migrate",
@@ -1004,6 +1025,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-api-1",
                 "/pyracast-worker-1",
                 "/pyracast-background-1",
+                "/pyracast-links-1",
                 "/pyracast-notifications-1",
                 "/pyracast-dispatcher-1",
                 "/pyracast-api-12",
@@ -1028,6 +1050,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-api-1",
                 "/pyracast-worker-1",
                 "/pyracast-background-1",
+                "/pyracast-links-1",
                 "/pyracast-notifications-1",
                 "/pyracast-migrate-1",
                 "/pyracast-dispatcher-run-0123456789ab",
@@ -1046,6 +1069,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-api-1",
                 "/pyracast-worker-1",
                 "/pyracast-background-1",
+                "/pyracast-links-1",
                 "/pyracast-notifications-1",
                 "/pyracast-dispatcher-1",
                 "/pyracast-migrate-1",
@@ -1570,6 +1594,8 @@ def test_release_ships_the_watchdog_backup_and_rehearsal_units_and_the_host_keep
         "pyracast-backup.timer",
         "pyracast-content.service",
         "pyracast-content.timer",
+        "pyracast-frozen.service",
+        "pyracast-frozen.timer",
         "pyracast-rehearsal.service",
         "pyracast-rehearsal.timer",
         "pyracast-release-recovery.service",
@@ -1604,6 +1630,20 @@ def test_the_release_recovery_runs_from_current_a_minute_after_boot_and_after_ea
     assert timer["OnUnitInactiveSec"] == ["60"]
     assert timer["AccuracySec"] == ["1s"]
     assert timer["WantedBy"] == ["timers.target"]
+
+
+def test_only_the_independent_timer_starts_a_pending_proof_outside_maintenance() -> None:
+    service = shipped_unit("pyracast-frozen.service")
+    assert service["ConditionPathExists"] == [
+        "/var/lib/pyracast/frozen-backup.json",
+        "!/var/lib/pyracast/release-blocked",
+    ]
+    assert service["ExecStart"] == [
+        "/usr/bin/python3 /opt/pyracast/current/deploy/release_recovery.py "
+        "/etc/pyracast/host.json prove-frozen"
+    ]
+    assert service["Nice"] == ["15"]
+    assert shipped_unit("pyracast-frozen.timer")["OnCalendar"] == ["*:03/10"]
 
 
 def test_the_weekly_rehearsal_runs_detached_from_the_site_and_outlasts_its_deadline() -> None:
@@ -1886,15 +1926,14 @@ def test_a_service_restarted_three_times_within_an_hour_is_alerted() -> None:
 def test_release_drains_producers_and_workers_while_the_site_still_serves() -> None:
     assert [group for _, group in stop_groups("release_in_full")] == [
         ("dispatcher",),
-        ("worker", "background", "notifications"),
-        ("web",),
+        ("worker", "background", "links", "notifications"),
         ("api",),
     ]
 
 
 def test_a_light_release_keeps_forecasts_and_mail_running_while_long_jobs_drain() -> None:
     assert [group for _, group in stop_groups("release_lightly")] == [
-        ("background",),
+        ("background", "links"),
         ("worker",),
         ("dispatcher", "notifications"),
     ]
@@ -1904,7 +1943,11 @@ def test_rates_are_published_before_the_reader_starts() -> None:
     full = function_body(installer(), "release_in_full")
     light = function_body(installer(), "release_lightly")
     publish = "dispatcher pyracast publish_market_rules"
-    assert full.index("migrate --check") < full.index(publish) < full.index("--scale background=0")
+    assert (
+        full.index("migrate --check")
+        < full.index(publish)
+        < full.index("--scale background=0 --scale links=0")
+    )
     assert light.index("dispatcher notifications") < light.index(publish) < light.index("api web")
     services = compose_services()
     for name in ("web", "api", "dispatcher"):
@@ -1924,7 +1967,7 @@ def test_a_light_release_starts_every_application_service_and_no_support_service
     )
     # What the dispatcher publishes must never wait for a previous release that serves again.
     assert body.index("worker notifications\n") < body.index("promote\n")
-    assert body.index("promote\n") < body.index("dispatcher background")
+    assert body.index("promote\n") < body.index("dispatcher background links")
 
 
 def test_only_a_light_release_may_leave_out_its_dump() -> None:
@@ -1939,13 +1982,13 @@ def test_only_a_light_release_may_leave_out_its_dump() -> None:
     assert script.endswith("\n  reason=$(full_release_reason)\nfi")
     assert "dump_database" not in function_body(installer(), "release_lightly")
     full = full_release()
-    assert full.index("stop -t 100 api\n") < full.index("\ndump_database\n")
+    assert full.index("stop -t 100 api\n") < full.index("\n  dump_database\n")
     # An hourly backup, at most five minutes late, keeps the newest one well inside the alarm.
     assert host.BACKUP_MAX_AGE_SECONDS > 3600 + 300
 
 
 def test_reset_tool_stops_the_application_in_the_installers_drain_order() -> None:
-    drain = stop_groups("release_in_full")
+    drain = stop_groups("stop_application")
 
     assert [(int(timeout), group) for timeout, group in reset_database.STOP_ORDER] == drain
 
@@ -1955,19 +1998,31 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     record = function_body(installer(), "record_recovery")
     dump = function_body(installer(), "dump_database")
     command = f'record "$release/{host.PRERELEASE_RECORD}"'
-    guard = "if [[ -n $previous ]]; then record_recovery; fi"
+    guard = "if [[ -n $previous && $strategy != frozen ]]; then record_recovery; fi"
     migrate = '"${compose[@]}" run --rm --no-deps migrate\n'
+    assert script.index("--check-room") < script.index("begin_maintenance")
     assert command in record
     assert record.index(command) < record.index("recorded=1")
-    assert script.index("\ndump_database\n") < script.index('"${compose[@]}" up -d postgres')
+    assert script.index("\n  dump_database\n") < script.index('"${compose[@]}" up -d postgres')
     assert script.index('"${compose[@]}" up -d rabbitmq') < script.index(guard)
     assert script.index(guard) < script.index(migrate)
     assert installer().count("release_record.py") == 6
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
     start = script.index(
-        '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0\nready\n'
+        '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 '
+        "--scale links=0\nready\n"
     )
-    assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
+    readers = script.index("up -d --no-deps --wait --wait-timeout 180 api web")
+    reopen = script.index('rm -f "$notice_dir/notice.yml"')
+    assert script.index(migrate) < script.index(serving, script.index(migrate)) < readers
+    assert script.index("publish_market_rules") < readers < reopen < start
+    freeze = script.index("--lock-fd 9 freeze")
+    assert script.index("resumable=0") < freeze < script.index(migrate)
+    fence = script.index("SET default_transaction_read_only")
+    probe = script.index("127.0.0.1:8000/health/ready/")
+    promoted = script.index("\n  promote\n")
+    assert script.index("publish_market_rules") < fence < readers < probe < promoted
+    assert promoted < script.index("--lock-fd 9 enable-writes") < reopen
     assert installer().count(host.PRERELEASE_RECORD) == 2
     assert f'rm -f "$release/{host.PRERELEASE_RECORD}"' in dump[: dump.index("--kind prerelease")]
 
@@ -2020,10 +2075,10 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
 
 def test_background_starts_only_once_the_host_recovers_with_a_release_that_knows_it() -> None:
     script = full_release()
-    beside_the_previous = script.index("--scale background=0\n")
-    alone = script.index("up -d --no-deps --wait --wait-timeout 180 background\n")
+    beside_the_previous = script.index("--scale background=0 --scale links=0\n")
+    alone = script.index("up -d --no-deps --wait --wait-timeout 180 background links\n")
 
-    assert beside_the_previous < script.index("\npromote\n") < alone
+    assert beside_the_previous < script.index("if (( promoted == 0 )); then promote; fi") < alone
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:
@@ -2127,7 +2182,7 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     # A notice page that is slow to turn healthy must not keep the whole site closed.
     assert services["gateway"]["depends_on"] == {"maintenance": {"condition": "service_started"}}
     assert services["maintenance"]["image"] == services["api"]["image"]
-    assert "from pyracast.maintenance import main" in services["maintenance"]["command"][-1]
+    assert services["maintenance"]["command"][-1] == "pyracast.maintenance:application"
     assert "env_file" not in services["maintenance"]
 
 
@@ -2163,7 +2218,7 @@ def test_the_maintenance_check_passes_only_on_a_served_health_answer(
     path: str, status: int
 ) -> None:
     test = compose_services()["maintenance"]["healthcheck"]["test"]
-    with maintenance.server("127.0.0.1", 0) as notice:
+    with make_server("127.0.0.1", 0, maintenance.application) as notice:
         thread = threading.Thread(target=notice.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         address = f"'127.0.0.1', {notice.server_address[1]}"
@@ -2201,6 +2256,7 @@ def test_each_release_reads_the_secrets_staged_for_it() -> None:
 
     assert variables == {
         "RUNTIME_ENV_FILE",
+        "LINKS_ENV_FILE",
         "BROKER_ENV_FILE",
         "DATABASE_ENV_FILE",
         "MIGRATION_ENV_FILE",
@@ -2217,12 +2273,12 @@ def test_each_release_reads_the_secrets_staged_for_it() -> None:
     assert "environment_files" not in script
 
 
-def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> None:
+def test_the_new_gateway_answers_with_the_notice_before_api_stops() -> None:
     script = full_release()
     failure = function_body(installer(), "stop_application")
     edge = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway'
-    drain = script.index('  "${compose[@]}" stop -t 660 worker background notifications\n')
-    stop = script.index('  "${compose[@]}" stop -t 30 web\n')
+    drain = script.index('  "${compose[@]}" stop -t 660 worker background links notifications\n')
+    stop = script.index('  "${compose[@]}" stop -t 100 api\n')
     cleanup = failure.index('"${compose[@]}" stop -t 30 web || stopped=0')
 
     assert drain < script.index(f"  {edge}\n") < stop
@@ -2272,12 +2328,12 @@ def failure_path() -> str:
     return cleanup[cleanup.index("elif (( maintenance_started == 1 )); then") :]
 
 
-def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_and_web_stopped() -> None:
+def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_stopped() -> None:
     body = full_release()
     switch = body.index("\nswitch_runtime\nswitched=1\nprobe_database api\n")
 
     assert body.index('  "${compose[@]}" stop -t 100 api\n') < switch
-    assert switch < body.index("\ndump_database\n")
+    assert switch < body.index("\n  dump_database\n")
     assert function_body(installer(), "switch_runtime").endswith(
         'switch-runtime "$release" "$secrets"'
     )
@@ -2311,15 +2367,24 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
     assert unit["ExecStart"].endswith(
         "docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'"
     )
-    assert resume.index(render) < resume.index(start) < resume.index("rm -f")
+    assert (
+        resume.index(render) < resume.index('rm -f "$notice_dir/notice.yml"') < resume.index(start)
+    )
+    assert (
+        resume.index(start)
+        < resume.index("&& ready")
+        < resume.index("rm -f /var/lib/pyracast/release-blocked")
+    )
 
 
 def test_a_failure_before_migrate_resumes_the_previous_release() -> None:
     script = installer()
     full = full_release()
-    recorded = full.index("\nif [[ -n $previous ]]; then record_recovery; fi\n")
+    recorded = full.index(
+        "\nif [[ -n $previous && $strategy != frozen ]]; then record_recovery; fi\n"
+    )
 
-    assert full.index("resumable=1") < full.index("\ndump_database\n")
+    assert full.index("resumable=1") < full.index("\n  dump_database\n")
     assert full.index('"${compose[@]}" up -d rabbitmq') < recorded
     assert recorded < full.index('"${compose[@]}" run --rm --no-deps migrate\n')
     assert "record_recovery" not in function_body(script, "release_lightly")
@@ -2417,7 +2482,7 @@ def test_postgresql_admits_the_superuser_only_over_its_local_socket() -> None:
     )
     assert rules == [
         ["local", "all", "postgres", "trust"],
-        ["host", "pyracast", "pyracast_owner,pyracast_app", "all", "scram-sha-256"],
+        ["host", "pyracast", "pyracast_owner,pyracast_app,pyracast_links", "all", "scram-sha-256"],
     ]
     assert "-h" not in postgres["healthcheck"]["test"]
 
@@ -2574,6 +2639,13 @@ def test_gunicorn_keeps_idle_connections_longer_than_the_gateway_reuses_them() -
     )
 
     assert gunicorn["keepalive"] > gateway_idle
+    assert gateway_idle <= 5
+
+
+def test_gateway_keeps_missing_service_names_local_without_cutting_acme_dns_timeouts() -> None:
+    gateway = compose_services()["gateway"]
+    assert gateway["dns_search"] == ["."]
+    assert gateway["dns_opt"] == ["ndots:1"]
 
 
 def per_second(limit: dict[str, Any]) -> float:
@@ -2847,7 +2919,7 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
         "    edge_answers\n"
         "    gated=1\n"
         "  fi\n"
-        '  "${compose[@]}" stop -t 30 web\n'
+        "  show_maintenance\n"
         '  "${compose[@]}" stop -t 100 api\n'
     )
     final = "\nready\nif (( gated == 0 )); then edge_answers; fi\n"
@@ -2859,7 +2931,7 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
     assert upgrade in script
     assert script.index(upgrade) < script.index('"${compose[@]}" run --rm --no-deps migrate\n')
     assert final in script
-    assert script.index(final) < script.index("\npromote\n")
+    assert script.index(final) < script.index("if (( promoted == 0 )); then promote; fi")
     assert re.findall(r"gated=\d", installer()) == ["gated=0", "gated=1"]
 
 
@@ -3043,3 +3115,21 @@ def test_operations_template_table_regions_omit_noninteractive_tabindex() -> Non
     assert found_titles == expected_titles
     for wrap in wraps:
         assert "tabindex=" not in wrap, wrap
+
+
+def test_link_service_has_one_thread_and_a_private_queue() -> None:
+    services = compose_services()
+    links = services["links"]
+    assert links["env_file"] == [
+        {"path": "${LINKS_ENV_FILE:-/run/pyracast/links.env}", "format": "raw"}
+    ]
+    assert all(
+        "LINKS_ENV_FILE" not in str(service)
+        for name, service in services.items()
+        if name != "links"
+    )
+    assert links["command"][-2:] == ["--queues", "links"]
+    assert links["command"][3] == "1"
+    assert links["mem_limit"] == "320m"
+    assert links["cpus"] == 0.5
+    assert "links" not in services["background"]["command"]

@@ -50,6 +50,7 @@ def test_production_rates_cover_every_endpoint_kind() -> None:
         "submission",
         "plant_search",
         "plant_export",
+        "installer",
         "invitation",
     }
 

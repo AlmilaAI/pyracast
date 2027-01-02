@@ -70,13 +70,13 @@ test("signup steps distinguish a licensed code from an unlicensed file and omit 
         for (const [lang, expectedStep, forbidden, expectedHint] of [
             [
                 "tr",
-                /Lisanslı santralde EIC kodunu bağlayın, lisanssızda saatlik üretim dosyanızı yükleyin; bunu inceleme sürerken de yapabilirsiniz/,
+                /Lisanslı santralde EIC kodunu ekleyin, üretim verisini biz alırız; lisanssız santralde saatlik üretim dosyanızı yükleyin/,
                 /okul/i,
                 "Outlook, Microsoft 365 veya iş hesabınızı kullanın.",
             ],
             [
                 "en",
-                /Link the EIC code of a licensed plant, or upload the hourly production file of an unlicensed one; you can also do this while the review is running/,
+                /Add the EIC code of a licensed plant and we fetch its production, or upload the hourly production file of an unlicensed one/,
                 /school/i,
                 "Use your Outlook, Microsoft 365 or work account.",
             ],
@@ -1495,6 +1495,24 @@ test("auth screens keep inline password toggle, live 0/15 counter, above-fold fo
     await expect(page.locator(".auth-chip")).toContainText("40W0000000123055");
     await expect(page.locator(".auth-chip")).not.toContainText("Old Plant");
 
+    // An address that names no plant, or no valid one, outranks an earlier choice.
+    for (const plant of ["", "40W0000000123056"]) {
+        await page.evaluate(() => {
+            sessionStorage.setItem("pyracast.chosenPlant", "40W0000000123047");
+            sessionStorage.setItem("pyracast.chosenPlantName", "Old Plant");
+        });
+        await page.goto(`/app/?signup=1&plant=${plant}`);
+        await expect(page.locator("form").first()).toBeVisible();
+        await expect(page.locator(".auth-chip")).toHaveCount(0);
+        expect(
+            await page.evaluate(() =>
+                Object.keys(sessionStorage).filter((key) =>
+                    key.startsWith("pyracast.chosenPlant"),
+                ),
+            ),
+        ).toEqual([]);
+    }
+
     // Invalid check-digit EIC is ignored cleanly on a fresh tab.
     await page.evaluate(() => sessionStorage.clear());
     await page.goto("/app/?signup=1&plant=40W0000000123056");
@@ -1801,8 +1819,8 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
             await expect(steps).toHaveCount(4);
             await expect(steps.nth(2)).toHaveText(
                 lang === "tr"
-                    ? "Santral incelemesi ve onayı"
-                    : "Plant review and approval",
+                    ? "Pyracast santral kaydınızı onaylar"
+                    : "Pyracast approves your plant",
             );
             const stepsText = await story.innerText();
             expect(stepsText).not.toMatch(inventedTimePattern);

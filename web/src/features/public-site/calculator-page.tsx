@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { calculatorHubPath, type PublicPage } from "@/lib/public-metadata";
 import { GuideDropdown, GuideMenu } from "./guide-menu";
 import styles from "./guide.module.css";
-import { plantFinderCopy } from "./plant-finder-copy";
 import { SiteClose } from "./site-close";
 import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
@@ -150,7 +149,7 @@ export function CalculatorPage({
                             )}
                         </article>
                     </div>
-                    <SiteClose tr copy={plantFinderCopy.tr} />
+                    <SiteClose />
                 </main>
             </SiteShell>
         </>

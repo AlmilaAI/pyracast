@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import structlog
+from django.conf import settings
 from django.core.management.base import CommandError
 from django.db import close_old_connections
 from django.utils import timezone
@@ -25,13 +26,16 @@ from pyracast.background.failures import (
     run_steps,
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
+from pyracast.links.runtime import dispatch as dispatch_links
 from pyracast.log_context import scoped_context
+from pyracast.market_rules.dollar_rates import dispatch_dollar_rates
 from pyracast.market_rules.months import MonthRefresh
 from pyracast.market_rules.publication import publish as publish_market_rules
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
     reconcile_pending_proposals,
 )
+from pyracast.metering.final_plans import seed_final_plans
 from pyracast.metering.jobs import (
     expire_meter_jobs,
     pending_epias_ids,
@@ -39,7 +43,7 @@ from pyracast.metering.jobs import (
     release_epias_dispatch,
     reserve_epias_dispatch,
 )
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_admission import reserve, withdraw_reservation
 from pyracast.metering.market_prices import watch_market_prices
 from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
@@ -76,9 +80,11 @@ from pyracast.orchestration.background import (
 from pyracast.orchestration.kinds import (
     CENTRE_RUN,
     COUNTRY_RUN,
+    DOLLAR_RATES,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
     KEPT_PAST,
+    LINKS,
     MARKET_KINDS,
     METERING,
     METHOD_ISSUE,
@@ -187,6 +193,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(expire_meter_jobs, now),
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
+        partial(seed_final_plans, now),
         reconcile_production,
         partial(_month_refresh.run, now),
     ):
@@ -230,6 +237,21 @@ def _publish_projections(
     return published
 
 
+def _hand_over_market_job(
+    actors: Mapping[str, Actor[[int], None]], now: datetime, extra_live_due: ExtraLiveDue
+) -> int:
+    chosen = reserve(now, extra_live_due=extra_live_due)
+    if chosen is None:
+        return 0
+    kind, work_id = chosen
+    try:
+        actors[kind].send(work_id)
+    except Exception:
+        withdraw_reservation(kind, work_id, now)
+        raise
+    return 1
+
+
 def _publish_market(
     actors: Mapping[str, Actor[[int], None]],
     now: datetime,
@@ -254,11 +276,7 @@ def _publish_market(
         include_background=allow_background,
         admission=active_admission,
     )
-    if chosen := reserve(now, extra_live_due=live_due):
-        kind, work_id = chosen
-        actors[kind].send(work_id)
-        published += 1
-    return published
+    return published + _hand_over_market_job(actors, now, live_due)
 
 
 def dispatch_epias(
@@ -313,7 +331,7 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
 def _background(
     actors: Mapping[str, Actor[[int], None]], admission: CycleAdmission, now: datetime
 ) -> PhaseOutcome:
-    """Each part goes on although another one fails; the weather comes in by the last."""
+    """Each part goes on although another one fails."""
 
     def forward_updates() -> int:
         if admission.ready_forward_updates is False:
@@ -333,12 +351,16 @@ def _background(
 
     published = 0
     failure = ""
-    for name, part in (
-        ("forward_updates", forward_updates),
-        ("kept_pasts", kept_pasts),
-        ("work", partial(dispatch_background, _background_actors(actors), admission=admission)),
-        ("weather_runs", weather_runs),
-    ):
+    parts: dict[str, Callable[[], int]] = {
+        "forward_updates": forward_updates,
+        "kept_pasts": kept_pasts,
+        "work": partial(dispatch_background, _background_actors(actors), admission=admission),
+        "weather_runs": weather_runs,
+        "dollar_rates": partial(dispatch_dollar_rates, actors[DOLLAR_RATES.actor], now=now),
+    }
+    if settings.PYRACAST_PLANT_LINKS:
+        parts["links"] = partial(dispatch_links, actors[LINKS.actor], now)
+    for name, part in parts.items():
         try:
             published += part()
         except Exception as error:
@@ -455,13 +477,27 @@ def _publish_market_turn(actors: Mapping[str, Actor[[int], None]]) -> None:
         return
     now = timezone.now()
     _publish_projections(actors, now, include_background=False, admission=CycleAdmission(now))
-    if chosen := reserve(now, extra_live_due=morning_opportunity_open):
-        kind, work_id = chosen
-        actors[kind].send(work_id)
+    _hand_over_market_job(actors, now, morning_opportunity_open)
+
+
+class MarketTurns:
+    """The market's turns between two cycles. A failed turn is tried once more, then left to the
+    next cycle: a broker that stays away would get a stream of attempts, copies and error lines."""
+
+    def __init__(self, actors: Mapping[str, Actor[[int], None]], *, failed: bool) -> None:
+        self._actors = actors
+        self._failures = int(failed)
+
+    def __call__(self) -> None:
+        if self._failures > 1:
+            return
+        self._failures += 1
+        _publish_market_turn(self._actors)
+        self._failures = 0
 
 
 def _publish_between_cycles(
-    actors: Mapping[str, Actor[[int], None]], refill: BackgroundRefill
+    actors: Mapping[str, Actor[[int], None]], refill: BackgroundRefill, market: Callable[[], None]
 ) -> None:
     publish_outbound_mail(actors[OUTBOUND_MAIL.actor])
     for event, step in (
@@ -474,7 +510,7 @@ def _publish_between_cycles(
             lambda: reconcile_pending_proposals(timezone.now()),
         ),
         ("production_reconcile_between_cycles_failed", reconcile_production),
-        ("market_turn_between_cycles_failed", partial(_publish_market_turn, actors)),
+        ("market_turn_between_cycles_failed", market),
     ):
         try:
             step()
@@ -504,7 +540,10 @@ def _cycle(
         if failures and not loop:
             raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
         return partial(
-            _publish_between_cycles, actors, BackgroundRefill(_background_actors(actors))
+            _publish_between_cycles,
+            actors,
+            BackgroundRefill(_background_actors(actors)),
+            MarketTurns(actors, failed="metering" in failures),
         )
     logger.info(
         "dispatch_held_after_restore recovery=%s restored_at=%s",

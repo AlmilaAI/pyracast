@@ -39,6 +39,7 @@ def enqueue_mail(
     expires_at: datetime,
     owner_language: bool = False,
     now: datetime,
+    available_at: datetime | None = None,
     invitation: WorkspaceInvitation | None = None,
     context: dict[str, str] | None = None,
     code: str = "",
@@ -58,7 +59,7 @@ def enqueue_mail(
         context=context or {},
         sealed_code=seal_code(code) if kind in CODED_MAIL else "",
         created_at=now,
-        available_at=now,
+        available_at=available_at or now,
         expires_at=expires_at,
     )
 

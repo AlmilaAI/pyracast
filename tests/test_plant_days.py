@@ -38,6 +38,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from tests.support.domain import NOW, System, plant_today
+from tests.support.immutable_rows import replace_rows
 from tests.support.incidents import incident
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant
@@ -377,8 +378,10 @@ def test_a_daylight_saving_day_has_one_row_per_local_hour(
     system, plant = series_reads.system, series_reads.plant
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     system.region.timezone = "Europe/Berlin"
-    PlantConfiguration.objects.filter(plant=plant).update(
-        created_at=datetime(2025, 6, 1, tzinfo=UTC), timezone="Europe/Berlin"
+    replace_rows(
+        PlantConfiguration.objects.filter(plant=plant),
+        created_at=datetime(2025, 6, 1, tzinfo=UTC),
+        timezone="Europe/Berlin",
     )
     plant.refresh_from_db()
     start, end = local_day_bounds(day, "Europe/Berlin")
@@ -455,7 +458,7 @@ def test_a_plant_without_a_configuration_answers_each_day_as_its_reads(
 ) -> None:
     system, plant = make_plant(monkeypatch)
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
-    PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW + timedelta(days=3))
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), created_at=NOW + timedelta(days=3))
     body = days_of(system, plant)
     client = client_for(system.member)
     each_forecast_day_is_its_read(client, system, plant, body)
@@ -890,7 +893,7 @@ def test_a_26_hour_day_answers_all_52_half_hourly_rows_of_its_native_read(
     zone, day = "Antarctica/Troll", date(2026, 10, 25)
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
     system.region.timezone = zone
-    PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), timezone=zone)
     start, end = local_day_bounds(day, zone)
     assert end - start == timedelta(hours=26)
     monkeypatch.setattr(timezone, "now", lambda: end + timedelta(hours=12))
@@ -1477,8 +1480,8 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
         timezone=timezone_name, approved_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     )
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        timezone=timezone_name
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id), timezone=timezone_name
     )
     system.region.timezone = timezone_name
     plant.refresh_from_db()

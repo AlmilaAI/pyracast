@@ -82,6 +82,7 @@ from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System, make_system
+from tests.support.immutable_rows import replace_rows
 from tests.support.market_directory import UNRELATED, check_proposal, publish
 from tests.support.metering import connect
 
@@ -536,8 +537,8 @@ def test_internal_connect_proposal_and_acceptance_carry_boundaries() -> None:
 
     # Legacy config with code_run=0 and another EIC makes a new config while connection is None.
     assert plant.current_configuration is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration.pk).update(
-        eic=CODE_B, code_run=0
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration.pk), eic=CODE_B, code_run=0
     )
     plant.refresh_from_db()
 

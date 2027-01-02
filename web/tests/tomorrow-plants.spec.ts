@@ -472,12 +472,12 @@ for (const [language, role, sentence] of [
     [
         "en",
         "admin",
-        "Tomorrow 1.00 MWh · provisional forecast · 09:15 · Upload a production file of at least the last three weeks.",
+        "Tomorrow 1.00 MWh · from 9 days of production · 09:15 · Upload hourly production for at least the last 14 days (ideally 3 weeks).",
     ],
     [
         "tr",
         "viewer",
-        "Yarın 1,00 MWh · geçici tahmin · 09:15 · Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+        "Yarın 1,00 MWh · 9 günlük üretimle · 09:15 · Çalışma alanı yöneticisinin en az son 14 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta).",
     ],
 ] as const)
     test(`the plant list asks for a longer file until one is on its way (${role}, ${language})`, async ({
@@ -508,7 +508,7 @@ for (const [language, role, sentence] of [
         await expect(line(page, "Sent")).toHaveText(/ · 09:15$/);
     });
 
-test("an old, a failed, an incomplete and a provisional forecast say so in the words of the Forecast page", async ({
+test("an old, a failed, an incomplete and a young plant's forecast say so in the words of the Forecast page", async ({
     page,
 }) => {
     const sites = [
@@ -532,19 +532,19 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
     );
     await page.goto("/app/w/1/");
     await expect(line(page, "Unknown")).toHaveText(
-        "No forecast for tomorrow. Why there is no forecast yet cannot be read right now. This page refreshes itself.",
+        "No forecast for tomorrow. Loading the forecast status; this page refreshes itself.",
     );
     await expect(line(page, "Old")).toHaveText(
-        "Tomorrow 1.00 MWh · 09:15 · No newer forecast could be made; the one shown is older.",
+        "Tomorrow 1.00 MWh · 09:15 · Showing the previous forecast; it updates by itself once the new one is ready.",
     );
     await expect(line(page, "Failed")).toHaveText(
-        "Tomorrow 1.00 MWh · Could not update; showing the 09:00 forecast.",
+        "Tomorrow 1.00 MWh · The update was not completed; showing the 09:00 forecast.",
     );
     await expect(line(page, "Gap")).toHaveText(
         "Tomorrow's forecast lacks some hours. · 09:15",
     );
     await expect(line(page, "Young")).toHaveText(
-        "Tomorrow 1.00 MWh · provisional forecast · 09:15",
+        "Tomorrow 1.00 MWh · from 9 days of production · 09:15",
     );
     await expect(line(page, "Stopped")).toHaveCount(0);
     expect(reads).toEqual([11, 12, 13, 14, 16]);
@@ -560,8 +560,8 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
             "Old · previous forecast (MWh)",
             "Stopped · no forecast (MWh)",
             "Unknown · no forecast (MWh)",
-            "Young · provisional forecast (MWh)",
-            "Total · includes provisional and previous forecasts (MWh)",
+            "Young · from 9 days of production (MWh)",
+            "Total · includes a previous forecast (MWh)",
         ],
         [
             "4/6 plants · 2 previous forecasts · 1 incomplete · 2 without a forecast · No portfolio total",

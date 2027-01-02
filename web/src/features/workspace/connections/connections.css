@@ -1,0 +1,197 @@
+.link-task {
+    border: 0;
+    min-width: 0;
+    margin: var(--space-4) 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-4);
+    grid-template-columns: minmax(0, 1fr);
+}
+.link-row,
+.link-bar,
+.link-actions,
+.link-copy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding-block: var(--space-3);
+    overflow-wrap: anywhere;
+}
+.link-row,
+.link-actions,
+.link-pair {
+    border-top: 1px solid var(--line);
+}
+.link-row strong:first-child {
+    margin-inline-end: auto;
+}
+.link-task label {
+    display: grid;
+    gap: var(--space-2);
+    margin-block: var(--space-4);
+    min-width: 0;
+}
+.link-task input,
+.link-task select {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: var(--space-2);
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--neutral-12);
+    color: var(--ink);
+    font: inherit;
+}
+.link-task code {
+    display: block;
+    font-size: 15px;
+    user-select: all;
+    overflow-wrap: anywhere;
+}
+.link-actions {
+    margin-top: var(--space-4);
+    padding-bottom: 0;
+}
+.link-guide + .link-actions button:last-child {
+    margin-inline-start: auto;
+}
+.link-guide {
+    display: grid;
+    gap: var(--space-5);
+    align-items: start;
+}
+.link-guide progress {
+    height: 8px;
+    width: 100px;
+    margin-inline-start: var(--space-3);
+    accent-color: var(--ink);
+}
+.link-guide h2 {
+    outline: none;
+    margin-top: var(--space-3);
+}
+.link-example,
+.link-copy {
+    border: 1px solid var(--line);
+    background: var(--neutral-12);
+    border-radius: 12px;
+    padding: var(--space-3);
+    margin-top: var(--space-2);
+}
+.link-example {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-5);
+}
+.link-example ol {
+    margin: 0;
+    line-height: 1.7;
+}
+.link-example ol + ol {
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-3);
+}
+.link-task form:has(.link-guide > :only-child) {
+    width: min(100%, 42rem);
+}
+.link-columns {
+    display: none;
+}
+.link-columns,
+.link-source {
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+}
+.link-source {
+    display: block;
+}
+.link-task .link-pair {
+    scroll-margin-block: var(--space-24);
+    margin: 0;
+    padding-block: var(--space-3);
+    align-items: center;
+    overflow-wrap: anywhere;
+}
+@media (min-width: 960px) {
+    .link-source {
+        display: none;
+    }
+    .link-columns {
+        display: grid;
+        gap: var(--space-2);
+        padding-block: var(--space-2);
+    }
+    .link-guide:has(.link-example),
+    .link-columns,
+    .link-task .link-pair {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.link-remove {
+    justify-self: start;
+}
+
+.link-matches:first-child {
+    border-top: 0;
+    margin-top: 0;
+}
+.link-matches > summary {
+    font-size: 16px;
+    font-weight: 600;
+}
+.link-confirm {
+    justify-content: flex-end;
+    position: sticky;
+    bottom: 0;
+    background: var(--white);
+    padding-bottom: var(--space-3);
+}
+.link-task .link-copy + .button,
+.link-task .notice > .button-group {
+    margin-top: var(--space-3);
+}
+
+.installer-page {
+    width: min(100% - 2rem, 56rem);
+    margin: var(--space-6) auto;
+}
+.installer-page > .brand {
+    margin-bottom: var(--space-6);
+}
+.link-menus {
+    display: grid;
+    gap: var(--space-3);
+}
+.link-menus button {
+    display: grid;
+    text-align: start;
+    padding: 0;
+    border: 2px solid var(--line);
+    background: var(--white);
+    color: var(--ink);
+    border-radius: 10px;
+    overflow: hidden;
+    font-size: 14px;
+}
+.link-menus button[aria-pressed="true"] {
+    border-color: var(--ink);
+}
+.link-menus span {
+    padding: var(--space-1) var(--space-3);
+}
+.link-menus span:first-child {
+    background: var(--ink);
+    color: var(--white);
+}
+.link-menus span:last-child {
+    justify-self: end;
+    font-weight: 650;
+}
+.link-menus button[aria-pressed="true"] span:last-child::before {
+    content: "✓ ";
+}

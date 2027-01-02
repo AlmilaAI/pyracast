@@ -50,6 +50,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    # Keep single-label service lookups inside Docker during swaps. No host search
+    # suffix or shorter DNS deadline for certificate renewal.
+    dns_search: ["."]
+    dns_opt: ["ndots:1"]
     # Host-local probes use the loopback entrypoint, which never asks for the edge's certificate.
     ports: ["${HTTP_BIND:-0.0.0.0:80}:8080", "${HTTPS_BIND:-0.0.0.0:443}:8443", "${LOCAL_HTTPS_BIND:-127.0.0.1:8443}:8444"]
     environment:
@@ -79,7 +83,8 @@ services:
       TRAEFIK_PING: "true"
       TRAEFIK_PING_ENTRYPOINT: health
       TRAEFIK_PROVIDERS_FILE_DIRECTORY: /etc/traefik/dynamic
-      TRAEFIK_PROVIDERS_FILE_WATCH: "false"
+      TRAEFIK_PROVIDERS_FILE_WATCH: "true"
+      TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_IDLECONNTIMEOUT: 5s
       TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_DIALTIMEOUT: 500ms
       TRAEFIK_SERVERSTRANSPORT_FORWARDINGTIMEOUTS_RESPONSEHEADERTIMEOUT: 90s
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_EMAIL: ${ACME_EMAIL:?Set a certificate contact email}
@@ -90,6 +95,7 @@ services:
       # room the kernel reads them from disk again and again and the check times out.
       GOMEMLIMIT: 64MiB
     volumes:
+      - ${DATA_ROOT:-/var/lib/pyracast}/gateway-maintenance:/etc/traefik/dynamic:ro
       - ${GATEWAY_ROUTES:-./routes.yml}:/etc/traefik/dynamic/routes.yml:ro
       - ${ORIGIN_PULL_CA:-./origin-pull-off.pem}:/etc/traefik/origin-pull-ca.pem:ro
       - ${DATA_ROOT:-/var/lib/pyracast}/gateway:/data
@@ -117,7 +123,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    command: [python, -c, "from pyracast.maintenance import main; main()"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=4m"]
+    command: [gunicorn, --bind, "0.0.0.0:8080", --threads, "4", pyracast.maintenance:application]
     networks: [application]
     mem_limit: 64m
     cpus: 0.25
@@ -171,6 +178,7 @@ services:
       - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:ro
     environment:
       NODE_ENV: production
+      PYRACAST_PLANT_LINKS: ${PYRACAST_PLANT_LINKS:-0}
       NEXT_TELEMETRY_DISABLED: "1"
       PYRACAST_CONTENT_DIR: /content
       PYRACAST_KGUP_ACCURACY: src/features/public-site/kgup-accuracy.json
@@ -209,11 +217,31 @@ services:
   background:
     <<: *process
     command: [pyracast, worker, --threads, "6", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
+    environment:
+      <<: *application-environment
+      # By default glibc keeps the memory of a pass over past days once for each thread that ran one.
+      MALLOC_ARENA_MAX: "2"
     stop_grace_period: 660s
-    mem_limit: 1024m
+    # The program, the readers of weather beside it and /tmp: test_operations_contracts.py.
+    mem_limit: 2048m
     cpus: 1.0
     # The readers of live and of past weather with their threads: test_operations_contracts.py.
     pids_limit: 300
+    healthcheck: *busy-thread-check
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
+
+  links:
+    <<: *process
+    env_file:
+      - path: ${LINKS_ENV_FILE:-/run/pyracast/links.env}
+        format: raw
+    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, links]
+    stop_grace_period: 660s
+    mem_limit: 320m
+    cpus: 0.5
+    pids_limit: 100
     healthcheck: *busy-thread-check
     depends_on:
       postgres: {condition: service_healthy}

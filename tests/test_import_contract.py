@@ -61,7 +61,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("plants",),
     ("deletion_record", "operator_commands"),
     ("hosted_weather", "incidents", "metering"),
-    ("market_rules", "weather_centres"),
+    ("links", "market_rules", "weather_centres"),
     ("method_forecasts",),
     ("change_requests", "notifications", "outreach"),
     ("trash", "plant_reset", "purge_warning", "retention", "erasure", "workspace_deletion"),
@@ -86,6 +86,10 @@ PROJECT_MODULES = {"settings", "urls", "wsgi", "cli", "production"}
 
 # Each entry is an import against the layer order that is not resolved yet, with its reason.
 BACK_EDGES: dict[tuple[str, str], str] = {
+    (
+        "accounts.invitations",
+        "notifications.recipients",
+    ): "a typed address that joins is matched to its member in the same transaction",
     (
         "accounts.account_mail",
         "notifications.formats",
@@ -118,6 +122,10 @@ BACK_EDGES: dict[tuple[str, str], str] = {
 
 # Each entry is a pyracast import deferred by a function or lazy syntax, with its reason.
 DEFERRED_IMPORTS: dict[tuple[str, str], str] = {
+    (
+        "accounts.invitations",
+        "notifications.recipients",
+    ): "a typed address that joins is matched to its member in the same transaction",
     (
         "accounts.operations",
         "notifications.recipients",
@@ -409,6 +417,8 @@ ALLOWED_SECRETS_CALLS: frozenset[tuple[str, str, str]] = frozenset(
         ("accounts/invitations.py", "compose_invitation", "token_urlsafe"),
         ("accounts/provider_signup.py", "issue_registration_id", "token_urlsafe"),
         ("accounts/session_tag.py", "issue_tag", "token_urlsafe"),
+        ("links/connections.py", "_start", "token_hex"),
+        ("links/connections.py", "_secret", "choice"),
         ("outreach/proof_access.py", "issue_proof_token", "token_urlsafe"),
         ("outreach/refusals.py", "issue_token", "token_urlsafe"),
     }
@@ -721,3 +731,20 @@ print(json.dumps({{
         "web": [],
         "watchdog_checks": [[], []],
     }
+
+
+def test_makers_depend_only_on_transport_and_the_reading_contract() -> None:
+    for module, tree in _modules():
+        if module.startswith("links.makers"):
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import | ast.ImportFrom):
+                    for name in _names(node):
+                        assert name.split(".")[0] in stdlib_module_names | {
+                            "httpx"
+                        } or name.startswith(
+                            (
+                                "pyracast.links.contract.",
+                                "pyracast.links.makers.",
+                                "pyracast.outbound.",
+                            )
+                        ), (module, name)

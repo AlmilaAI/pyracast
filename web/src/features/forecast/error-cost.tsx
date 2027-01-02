@@ -8,8 +8,14 @@ import type { PlantAddress } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import { useShownDays } from "@/features/plant/shown-days";
-import { MissingCell } from "./comparison-scores";
-import { CostEstimate, DifferenceText, OpenTag } from "./error-cost-estimate";
+import {
+    CostEstimate,
+    SupportFigures,
+    SupportEnergy,
+    DifferenceText,
+    OpenTag,
+    CostAmount,
+} from "./error-cost-estimate";
 import { ErrorCostDayView } from "./error-cost-day";
 import { ErrorCostExport } from "./error-cost-export";
 import {
@@ -17,7 +23,6 @@ import {
     formatDayShort,
     formatMonthTitle,
     formatWholeTl,
-    metricValue,
     shiftMonth,
     wholeTl,
     type CostMetric,
@@ -91,7 +96,6 @@ function HowCalculated({
                                 })}
                             </li>
                         ))}
-                    {data.has_fixed_support && <li>{t("caveat_support")}</li>}
                 </ul>
                 {data.rates_used.length > 0 && (
                     <dl className="error-cost-rates-list">
@@ -156,6 +160,49 @@ function HowCalculated({
     );
 }
 
+function dayAmounts(day: ErrorCostDay, metric: CostMetric) {
+    if (metric === "support") {
+        const loss = day.support_loss;
+        return {
+            plan: loss?.total_tl ?? null,
+            forecast: loss?.forecast_tl,
+            difference: loss?.difference_tl,
+            lowerBound: loss?.lower_bound,
+        };
+    }
+    const amount = `${metric}_tl` as const;
+    const hours = `${metric}_hours` as const;
+    const excluded = day.no_forecast_plan;
+    return {
+        plan: day.compared_plan?.[amount] ?? null,
+        forecast: day.compared_forecast?.[amount],
+        difference: day.compared_difference?.[amount],
+        count: day.compared_plan?.[hours] ?? day.compared_hours,
+        lowerBound: metric === "kupst" && day.compared_plan?.kupst_lower_bound,
+        excludedAmount: excluded?.[amount],
+        excludedCount: excluded?.[hours],
+        excludedLowerBound: metric === "kupst" && excluded?.kupst_lower_bound,
+    };
+}
+
+function SupportDayCoverage({ loss }: { loss: ErrorCostDay["support_loss"] }) {
+    const t = useTranslations("ErrorCost");
+    if (loss?.plan_mwh == null) return null;
+    return (
+        <span className="error-cost-day-coverage fine">
+            <SupportEnergy loss={loss} /> ·{" "}
+            {t("counted_hours", { count: loss.priced_hours })}
+            {loss.forecast_tl != null && loss.plan_only_hours > 0 && (
+                <>
+                    {" "}
+                    · {t("day_compared_count", { count: loss.hours })} ·{" "}
+                    {t("support_plan")} <CostAmount value={loss.plan_tl} />
+                </>
+            )}
+        </span>
+    );
+}
+
 function DayList({
     data,
     metric,
@@ -174,18 +221,30 @@ function DayList({
     rowButtons: React.RefObject<Map<string, HTMLButtonElement>>;
 }) {
     const t = useTranslations("ErrorCost");
+    const support = metric === "support";
+    const hasPlan = support || showPlan;
+    const showComparison = !support || data.support_loss?.forecast_tl != null;
+    const planTitle = support
+        ? t(
+              data.support_loss?.total_tl == null
+                  ? "support_volume"
+                  : "support_title",
+          )
+        : t("plan_short");
     const days = data.days.toReversed();
-    const visibleDays = days.filter(
-        (day) =>
-            day.compared_hours > 0 ||
-            day.outage_hours > 0 ||
-            day.no_forecast_hours > 0 ||
-            day.hours.length > 0,
+    const visibleDays = days.filter((day) =>
+        support
+            ? day.support_loss != null
+            : day.compared_hours > 0 ||
+              day.outage_hours > 0 ||
+              day.no_forecast_hours > 0 ||
+              day.hours.length > 0,
     );
     if (visibleDays.length === 0) return null;
 
     function dayStatus(day: ErrorCostDay) {
-        if (day.no_forecast_hours > 0) {
+        if (support) return t("group_not_calculated");
+        if (day.compared_hours === 0 && day.no_forecast_hours > 0) {
             return t("group_no_forecast");
         }
         return t("group_not_calculated");
@@ -198,30 +257,32 @@ function DayList({
                 role="group"
                 aria-label={t("metric_switch")}
             >
-                <button
-                    type="button"
-                    className={`button secondary error-cost-metric-btn${metric === "imbalance" ? " is-active" : ""}`}
-                    aria-pressed={metric === "imbalance"}
-                    onClick={() => onMetric("imbalance")}
-                >
-                    {t("imbalance_short")}
-                </button>
-                <button
-                    type="button"
-                    className={`button secondary error-cost-metric-btn${metric === "kupst" ? " is-active" : ""}`}
-                    aria-pressed={metric === "kupst"}
-                    onClick={() => onMetric("kupst")}
-                >
-                    {t("kupst_short")}
-                </button>
+                {(["imbalance", "kupst", "support"] as const).map(
+                    (name) =>
+                        (name !== "support" || data.support_loss) && (
+                            <button
+                                key={name}
+                                type="button"
+                                className={`button secondary error-cost-metric-btn${metric === name ? " is-active" : ""}`}
+                                aria-pressed={metric === name}
+                                onClick={() => onMetric(name)}
+                            >
+                                {t(
+                                    name === "support"
+                                        ? "support_title"
+                                        : `${name}_short`,
+                                )}
+                            </button>
+                        ),
+                )}
             </div>
 
             <div className="error-cost-days-list">
                 <div className="error-cost-days-header" aria-hidden="true">
                     <span>{t("col_day")}</span>
-                    {showPlan && <span>{t("plan_short")}</span>}
-                    <span>{t("forecast_short")}</span>
-                    {showPlan && <span>{t("col_diff")}</span>}
+                    {hasPlan && <span>{planTitle}</span>}
+                    {showComparison && <span>{t("forecast_short")}</span>}
+                    {showComparison && hasPlan && <span>{t("col_diff")}</span>}
                     <span />
                 </div>
                 {visibleDays.map((day) => {
@@ -231,17 +292,21 @@ function DayList({
                     const forecastOpen =
                         metric === "imbalance" &&
                         day.compared_forecast_imbalance_open;
-                    const planStr = day.compared_plan
-                        ? metricValue(day.compared_plan, metric)
-                        : null;
-                    const fcStr = day.compared_forecast
-                        ? metricValue(day.compared_forecast, metric)
-                        : null;
-                    const diffStr = day.compared_difference
-                        ? metricValue(day.compared_difference, metric)
-                        : null;
-                    const hasComparison =
-                        day.compared_hours > 0 && fcStr != null;
+                    const {
+                        plan,
+                        forecast,
+                        difference,
+                        count,
+                        lowerBound,
+                        excludedAmount,
+                        excludedCount,
+                        excludedLowerBound,
+                    } = dayAmounts(day, metric);
+                    const loss = support ? day.support_loss : undefined;
+                    const hasValue =
+                        forecast != null ||
+                        plan != null ||
+                        loss?.candidate_mwh != null;
                     return (
                         <button
                             key={day.date}
@@ -262,41 +327,42 @@ function DayList({
                                     </small>
                                 )}
                             </span>
-                            {hasComparison ? (
+                            {hasValue ? (
                                 <>
-                                    {showPlan && (
+                                    {hasPlan && (
                                         <span className="error-cost-num error-cost-day-val">
                                             <span className="error-cost-mobile-label">
-                                                {t("plan_short")}
+                                                {planTitle}
                                             </span>
-                                            {planStr != null ? (
-                                                formatWholeTl(
-                                                    wholeTl(planStr),
-                                                    locale,
-                                                )
+                                            {loss && plan == null ? (
+                                                <SupportEnergy loss={loss} />
                                             ) : (
-                                                <MissingCell />
+                                                <CostAmount
+                                                    value={plan}
+                                                    lowerBound={lowerBound}
+                                                />
                                             )}
                                             {planOpen && <OpenTag />}
                                         </span>
                                     )}
-                                    <span className="error-cost-num error-cost-day-val">
-                                        <span className="error-cost-mobile-label">
-                                            {t("forecast_short")}
-                                        </span>
-                                        {formatWholeTl(wholeTl(fcStr), locale)}
-                                        {forecastOpen && <OpenTag />}
-                                    </span>
-                                    {showPlan && (
-                                        <span className="error-cost-num error-cost-day-diff">
-                                            {planStr != null ? (
-                                                <DifferenceText
-                                                    difference={diffStr}
-                                                    locale={locale}
-                                                />
-                                            ) : (
-                                                <MissingCell />
+                                    {forecast != null && (
+                                        <span className="error-cost-num error-cost-day-val">
+                                            <span className="error-cost-mobile-label">
+                                                {t("forecast_short")}
+                                            </span>
+                                            {formatWholeTl(
+                                                wholeTl(forecast),
+                                                locale,
                                             )}
+                                            {forecastOpen && <OpenTag />}
+                                        </span>
+                                    )}
+                                    {hasPlan && forecast != null && (
+                                        <span className="error-cost-num error-cost-day-diff">
+                                            <DifferenceText
+                                                difference={difference}
+                                                locale={locale}
+                                            />
                                             {(planOpen || forecastOpen) && (
                                                 <OpenTag />
                                             )}
@@ -314,33 +380,35 @@ function DayList({
                             >
                                 ›
                             </span>
-                            <span className="error-cost-day-coverage fine">
-                                {t("day_compared_count", {
-                                    count: day.compared_hours,
-                                })}
-                                {showPlan && day.no_forecast_plan && (
-                                    <>
-                                        {" "}
-                                        ·{" "}
-                                        {t("plan_only", {
-                                            count: day.no_forecast_hours,
-                                        })}{" "}
-                                        {formatWholeTl(
-                                            wholeTl(
-                                                metricValue(
-                                                    day.no_forecast_plan,
-                                                    metric,
-                                                ),
-                                            ),
-                                            locale,
+                            {support ? (
+                                <SupportDayCoverage loss={loss} />
+                            ) : (
+                                <span className="error-cost-day-coverage fine">
+                                    {count != null &&
+                                        t("day_compared_count", { count })}
+                                    {showPlan &&
+                                        excludedCount != null &&
+                                        excludedAmount != null && (
+                                            <>
+                                                {" "}
+                                                ·{" "}
+                                                {t("plan_only", {
+                                                    count: excludedCount,
+                                                })}{" "}
+                                                <CostAmount
+                                                    value={excludedAmount}
+                                                    lowerBound={
+                                                        excludedLowerBound
+                                                    }
+                                                />
+                                                {metric === "imbalance" &&
+                                                    day.no_forecast_imbalance_open && (
+                                                        <OpenTag />
+                                                    )}
+                                            </>
                                         )}
-                                        {metric === "imbalance" &&
-                                            day.no_forecast_imbalance_open && (
-                                                <OpenTag />
-                                            )}
-                                    </>
-                                )}
-                            </span>
+                                </span>
+                            )}
                         </button>
                     );
                 })}
@@ -380,6 +448,10 @@ function ErrorCostMonthBody({
         return (
             <>
                 <Notice>{t(missing)}</Notice>
+                <SupportFigures
+                    loaded={loaded}
+                    segments={loaded.support_billing ?? []}
+                />
                 {loaded.days.some((d) => d.hours.length > 0) && (
                     <DayList
                         data={loaded}
@@ -430,7 +502,7 @@ export function ErrorCost({
 }) {
     const t = useTranslations("ErrorCost");
     const locale = useLocale();
-    const [metric, setMetric] = useState<CostMetric>("imbalance");
+    const [requestedMetric, setMetric] = useState<CostMetric>("imbalance");
     const rowButtons = useRef<Map<string, HTMLButtonElement>>(new Map());
     const lastClosed = useRef<string | null>(null);
 
@@ -550,7 +622,13 @@ export function ErrorCost({
                     const showPlan = loaded.plan_mode !== "unpublished_2027";
                     const openableDays = loaded.days
                         .toReversed()
-                        .filter((d) => d.hours.length > 0);
+                        .filter(
+                            (d) =>
+                                d.hours.length > 0 &&
+                                (requestedMetric !== "support" ||
+                                    !loaded.support_loss ||
+                                    d.support_loss),
+                        );
                     const activeDay = selectedDay
                         ? loaded.days.find((d) => d.date === selectedDay)
                         : undefined;
@@ -587,7 +665,12 @@ export function ErrorCost({
                         <ErrorCostMonthBody
                             loaded={loaded}
                             locale={locale}
-                            metric={metric}
+                            metric={
+                                requestedMetric === "support" &&
+                                !loaded.support_loss
+                                    ? "imbalance"
+                                    : requestedMetric
+                            }
                             onMetric={setMetric}
                             onOpenDay={openDay}
                             rowButtons={rowButtons}

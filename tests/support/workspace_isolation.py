@@ -98,6 +98,7 @@ from pyracast.incidents.models import (
     PlantIncident,
 )
 from pyracast.incidents.operations import create_incident
+from pyracast.links.connections import change as change_link
 from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
 from pyracast.metering.directory_models import (
     DirectoryContent,
@@ -154,7 +155,10 @@ from pyracast.notifications.models import (
     NotificationDelivery,
     ReminderMemberRole,
     ReminderRecipient,
+    UnreachableAddress,
+    UnreachableState,
 )
+from pyracast.notifications.recipients import recipient_key
 from pyracast.openmeteo.series import Point
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, METHOD_ISSUE, register_actors
@@ -182,6 +186,7 @@ from tests.support.domain import NOW, address, labelled, make_system
 from tests.support.epias import TICKET
 from tests.support.filed_plans import declaration, record_for
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.market_prices import direction_rows, marginal_price_rows, price_rows
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.metering import shorten_meter_history
@@ -227,7 +232,9 @@ class WorkspaceObjects:
     import_job: ProductionImportJob
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
+    connection_id: int
     feed_token: PortfolioFeedToken
+    unreachable: UnreachableAddress
 
     @property
     def tenant_id(self) -> int:
@@ -511,7 +518,17 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         import_job,
         hourly_meter_mwh,
         code_proposal,
+        change_link(Member(screens.admin), screens.tenant.pk, "start"),
         mint_feed_token(Member(screens.admin), screens.tenant.pk, label=f"Feed {canary}")[0],
+        UnreachableAddress.objects.create(
+            tenant=screens.tenant,
+            membership=Membership.objects.get(tenant=screens.tenant, user=screens.viewer),
+            address=screens.viewer.email,
+            key=recipient_key(screens.viewer.email),
+            state=UnreachableState.REFUSED,
+            returned_on=NOW.date(),
+            opened_at=NOW,
+        ),
     )
 
 
@@ -1416,6 +1433,45 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         OK,
     ),
     (CHANGE_REQUESTS + "<int:request_id>/withdraw/", "POST"): write(REQUEST_SLOTS, empty_body),
+    ("api/installer/", "POST"): unscoped(
+        "The bearer has access to one setup only.",
+        every(NOT_FOUND),
+        body(lambda _pair, _values: {"token": "inactive"}),
+    ),
+    (TENANT + "links/installer/", "POST"): write(
+        {
+            **TENANT_SLOTS,
+            "body:/account": lambda objects: objects.connection_id,
+            "body:/site": region,
+        },
+        body(
+            lambda _pair, values: {
+                "account": values["body:/account"],
+                "revision": 4,
+                "site": values["body:/site"],
+            }
+        ),
+    ),
+    (TENANT + "links/", "GET"): read(
+        {**TENANT_SLOTS, "query:account": lambda objects: objects.connection_id},
+        listing(lambda objects: {objects.connection_id}, "accounts"),
+        build=query(lambda _pair, values: {"account": str(values["query:account"])}),
+    ),
+    (TENANT + "links/", "POST"): write(
+        {
+            **TENANT_SLOTS,
+            "body:/account": lambda objects: objects.connection_id,
+            "body:/choices/*/plant": plant,
+        },
+        body(
+            lambda _pair, values: {
+                "account": values["body:/account"],
+                "action": "choose",
+                "choices": [{"code": "NE=1", "plant": values["body:/choices/*/plant"]}],
+                "revision": 3,
+            }
+        ),
+    ),
     (TENANT + "feed-tokens/", "GET"): read(
         TENANT_SLOTS,
         listing(lambda objects: {objects.feed_token.pk}, "tokens"),
@@ -1448,6 +1504,15 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (INVITATIONS + "<int:invitation_id>/resend/", "POST"): write(
         INVITATION_SLOTS, no_input, CREATED, INVITATION_UNAVAILABLE
+    ),
+    (TENANT + "unreachable-addresses/", "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: {objects.unreachable.pk}, "addresses"),
+    ),
+    (TENANT + "unreachable-addresses/<int:entry_id>/", "POST"): write(
+        {**TENANT_SLOTS, "path:entry_id": lambda objects: objects.unreachable.pk},
+        body(lambda _pair, _values: {"decision": "works"}),
+        NO_CONTENT,
     ),
     (TENANT + "terms/", "POST"): write(
         TENANT_SLOTS,
@@ -2173,6 +2238,30 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/tenants/", "POST", "body:/name"): TEXT,
     ("api/feeds/<int:tenant_id>/portfolio.csv", "GET", "query:date"): TIME,
     ("api/feeds/<int:tenant_id>/portfolio.xlsx", "GET", "query:date"): TIME,
+    ("api/installer/", "POST", "body:/token"): "A bearer token for one installation.",
+    ("api/installer/", "POST", "body:/revision"): VERSION,
+    ("api/installer/", "POST", "body:/host"): TEXT,
+    ("api/installer/", "POST", "body:/deadline"): TIME,
+    (TENANT + "links/installer/", "POST", "body:/revision"): VERSION,
+    (
+        TENANT + "links/installer/",
+        "POST",
+        "body:/email",
+    ): "A service address supplied by the administrator.",
+    (TENANT + "links/", "POST", "body:/revision"): VERSION,
+    (TENANT + "links/", "POST", "body:/step"): AMOUNT,
+    (TENANT + "links/", "POST", "body:/host"): TEXT,
+    (
+        TENANT + "links/",
+        "POST",
+        "body:/station",
+    ): "Maker code scoped to an existing grant of this account.",
+    (
+        TENANT + "links/",
+        "POST",
+        "body:/choices/*/code",
+    ): "The maker station code is scoped to this discovery.",
+    (TENANT + "links/", "POST", "body:/deadline"): TIME,
     (TENANT + "feed-tokens/", "POST", "body:/name"): TEXT,
     (TENANT + "feed-tokens/<int:token_id>/rotate/", "POST", "body:/expected_generation"): VERSION,
     (TENANT + "portfolio.csv", "GET", "query:date"): TIME,
@@ -2277,7 +2366,9 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         PLANT + "forecast/export/",
         "GET",
-        _query({"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION}),
+        _query(
+            {"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION, "offer": VERSION}
+        ),
     ),
     **_noted(
         PLANT + "forecast/return-hours/",
@@ -3306,6 +3397,9 @@ class Market:
             attempt = discovery.attempts
         elif account.kind == "collect_official_publication":
             request_row = OfficialRequest.objects.get(pk=account.work_id)
+            if endpoint == "dpp-bulk":
+                assert request_row.contract_version == "dpp_final_v1"
+                assert request_row.target_date == datetime.fromisoformat(body["date"]).date()
             plant_id = None
             attempt = request_row.attempts
         else:
@@ -3357,6 +3451,24 @@ def _settlement_page(identity: int, body: dict[str, Any]) -> httpx.Response:
 def _market_answer(
     market: Market, endpoint: str, identity: int | None, body: dict[str, Any]
 ) -> tuple[httpx.Response, str]:
+    if endpoint == "dpp-bulk":
+        assert set(body) == {"date", "region", "uevcbIds"}
+        assert body["region"] == "TR1"
+        owners = {29: 17, 841: 31, 999: 31}
+        items = [
+            {
+                "orgId": owners[unit],
+                "uevcbId": unit,
+                "uevcbName": f"Solar {unit}",
+                "date": body["date"],
+                "time": f"{hour:02}:00",
+                "toplam": 7,
+                "gunes": 7,
+            }
+            for unit in body["uevcbIds"]
+            for hour in range(24)
+        ]
+        return httpx.Response(200, json={"items": items, "page": None}), "complete"
     if endpoint in (
         "powerplant-list",
         "injection-quantity-powerplant-list",
@@ -3870,8 +3982,9 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
         market.settlement_directory = {701: CODE, 802: OTHER_CODE}
         if b is not None:
             assert b.plant.current_configuration_id is not None
-            PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id).update(
-                measurement_basis="ac_generation"
+            replace_rows(
+                PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id),
+                measurement_basis="ac_generation",
             )
         request_directory_refresh([DirectoryScope.SETTLEMENT], now)
         reconcile_directory_at(now)
@@ -4063,6 +4176,7 @@ _SUBJECTS: dict[str, Table] = {
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: WorkspaceAdminChange,
     OutboundMailKind.ZERO_PRICE_HOURS: Plant,
     OutboundMailKind.FIRST_EMAIL_STEP: Tenant,
+    OutboundMailKind.ADDRESS_UNREACHABLE: Tenant,
 }
 
 

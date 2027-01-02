@@ -41,6 +41,7 @@ PYRACAST_WEATHERNEXT_PAST = os.environ.get("PYRACAST_WEATHERNEXT_PAST", "")
 if PYRACAST_WEATHERNEXT_PAST not in {"", "read", "all"}:
     raise ImproperlyConfigured("PYRACAST_WEATHERNEXT_PAST must be empty, read or all.")
 # Whether past days are calculated again once their day has another fit: "" or "renew".
+PYRACAST_PLANT_LINKS = os.environ.get("PYRACAST_PLANT_LINKS") == "1"
 PYRACAST_FITS_PAST = os.environ.get("PYRACAST_FITS_PAST", "")
 if PYRACAST_FITS_PAST not in {"", "renew"}:
     raise ImproperlyConfigured("PYRACAST_FITS_PAST must be empty or renew.")
@@ -79,6 +80,7 @@ INSTALLED_APPS = [
     "pyracast.notifications",
     "pyracast.outreach",
     "pyracast.metering",
+    "pyracast.links",
     "pyracast.market_rules",
     "pyracast.hosted_weather",
     "pyracast.weather_centres",
@@ -274,6 +276,7 @@ REST_FRAMEWORK = {
         "refused_rows": "20/hour",
         "submission": "30/hour",
         "plant_search": "60/min",
+        "installer": "90/min",
         "invitation": "60/hour",
         "feed_read": "60/min",
         "proof_request": "60/hour",
@@ -324,6 +327,7 @@ SPECTACULAR_SETTINGS = {
         "LicenceKindEnum": "pyracast.plants.models.LicenceKind",
         "SellerKindEnum": "pyracast.plants.models.SellerKind",
         "SchemeKindEnum": "pyracast.plants.models.SchemeKind",
+        "SupportPriceUnitEnum": "pyracast.plants.models.SupportPriceUnit",
         "GridLevelEnum": "pyracast.plants.models.GridLevel",
         "ValueSourceEnum": "pyracast.plants.models.ValueSource",
         "RegimeWarningEnum": "pyracast.plants.regime.RegimeWarning",
@@ -366,6 +370,8 @@ SPECTACULAR_SETTINGS = {
         "OutagePriorityEnum": "pyracast.incidents.models.OutagePriority",
         "OutageReviewStatusEnum": "pyracast.incidents.models.OutageReviewStatus",
         "AcknowledgementStatusEnum": "pyracast.incidents.acknowledgements.AcknowledgementStatus",
+        "UnreachableStateEnum": "pyracast.notifications.models.UnreachableState",
+        "ReturnKindEnum": "pyracast.notifications.models.ReturnKind",
         "IncidentStatusEnum": "pyracast.incidents.models.IncidentStatus",
         "NotificationDeliveryStatusEnum": (
             "pyracast.notifications.models.NotificationDeliveryStatus"
@@ -373,6 +379,7 @@ SPECTACULAR_SETTINGS = {
         "NotificationDeliveryErrorEnum": "pyracast.notifications.models.NotificationDeliveryError",
         "PreparedMessageFormatEnum": "pyracast.notifications.models.PreparedMessageFormat",
         "PreparedMessageKindEnum": "pyracast.notifications.models.PreparedMessageKind",
+        "PlantLinkStateEnum": "pyracast.links.overview.STATES",
         "ReminderStateEnum": "pyracast.notifications.models.ReminderState",
         "RecipientRoleEnum": "pyracast.notifications.models.RecipientRole",
         "ForecastUpdatesEnum": "pyracast.notifications.models.ForecastUpdates",

@@ -52,6 +52,7 @@ class Throttle(StrEnum):
     REFUSED_ROWS = "refused_rows"
     SUBMISSION = "submission"
     PLANT_SEARCH = "plant_search"
+    INSTALLER = "installer"
     INVITATION = "invitation"
     FEED_READ = "feed_read"
     PROOF_REQUEST = "proof_request"
@@ -104,6 +105,12 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": PERSONAL},
     TENANT + "change-requests/seen/": {"POST": PERSONAL},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": PERSONAL},
+    "api/installer/": {"POST": Policy(Access.PUBLIC, Throttle.INSTALLER)},
+    TENANT + "links/installer/": {"POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION)},
+    TENANT + "links/": {
+        "GET": DIRECT_ADMIN,
+        "POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),
+    },
     TENANT + "feed-tokens/": {
         "GET": DIRECT_ADMIN,
         "POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),
@@ -134,6 +141,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "sites/location-check/": {"POST": Policy(Access.ADMIN, Throttle.SUBMISSION)},
     TENANT + "sites/preview/": {"POST": MEMBER},
     TENANT + "trash/regions/": {"GET": ADMIN},
+    TENANT + "unreachable-addresses/": {"GET": ADMIN},
+    TENANT + "unreachable-addresses/<int:entry_id>/": {"POST": ADMIN},
     REGION: {"DELETE": ADMIN},
     REGION + "location-change-requests/": {
         "GET": MEMBER,

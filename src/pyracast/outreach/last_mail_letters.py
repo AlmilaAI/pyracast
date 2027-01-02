@@ -25,13 +25,12 @@ def _language(region: Region) -> str:
 def trial_letter(region: Region, plant: Plant, day: date, now: datetime) -> str:
     with translation.override(_language(region)):
         look_at = _(
-            "Please look at this: does the email come on time, does the file fit your "
-            "work, do the outages you enter show in the forecast."
+            "Use the daily forecast email and its Excel file in your work during the trial; the "
+            "outages you enter show in the forecast."
         )
         if span := _comparable_span(plant, now):
             comparison = _(
-                "This period alone does not show how close we are to your plan; for that "
-                "I am sending the hourly comparison for %(span)s separately."
+                "I am also sending you the hourly comparison for %(span)s in a separate email."
             ) % {"span": span}
             look_at = f"{look_at} {comparison}"
         return "\n\n".join(

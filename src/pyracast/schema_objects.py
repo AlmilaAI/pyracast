@@ -353,6 +353,22 @@ _MAPPING_IDENTITY_GUARD = """
 
 
 # A choice belongs to a member of the schedule's workspace; DELETE stays unguarded for the purge.
+_GRANT_GUARD = """
+        BEGIN
+            IF NEW.granted_by_id IS NOT NULL THEN
+                SELECT m.user_id INTO NEW.granted_user_id
+                FROM plants_plant p JOIN regions_region r ON r.id = p.region_id
+                JOIN accounts_membership m ON m.tenant_id = r.tenant_id
+                WHERE p.id = NEW.plant_id AND m.id = NEW.granted_by_id;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'A grant requires a member of the plant workspace'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+            RETURN NEW;
+        END;
+        """
+
 _MEMBER_ROLE_GUARD = """
             BEGIN
                 IF NOT EXISTS (
@@ -732,7 +748,30 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id"),
     ),
     _immutable("incidents_incidentacknowledgement", "Recorded incident acknowledgements"),
+    _immutable("incidents_incidentrevision", "Recorded incident revisions"),
     _immutable("incidents_pricestopsetting", "Recorded price stop choices"),
+    _immutable("links_linkedhour", "Recorded link hours"),
+    RowTrigger(
+        "plantconfiguration_immutable",
+        "plants_plantconfiguration",
+        "BEFORE UPDATE",
+        "refuse_plantconfiguration_update",
+        """
+            BEGIN
+                IF OLD.code_run = 0
+                    AND NEW.code_run > 0
+                    AND btrim(NEW.eic) <> ''
+                    AND (OLD.eic = '' OR NEW.eic = OLD.eic)
+                    AND to_jsonb(NEW) - ARRAY['eic', 'code_run']
+                        = to_jsonb(OLD) - ARRAY['eic', 'code_run']
+                THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Recorded plant configurations are immutable'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+    ),
     CompositeForeignKey(
         "epiascollectionjob_connection_plant_fk",
         "metering_epiascollectionjob",
@@ -1559,6 +1598,13 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("production_import_id", "plant_id"),
         "plants_productionimport",
         ("id", "plant_id"),
+    ),
+    RowTrigger(
+        "sourcegrant_workspace_guard",
+        "links_sourcegrant",
+        "BEFORE INSERT OR UPDATE OF granted_by_id, plant_id, granted_user_id",
+        "guard_sourcegrant_workspace",
+        _GRANT_GUARD,
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",

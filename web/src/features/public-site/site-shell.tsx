@@ -22,20 +22,10 @@ import { Brand } from "@/ui/brand";
 import { ContactEmail } from "@/ui/contact-email";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
-import "@/styles/dm-sans.css";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { LanguageLink } from "./language-link";
 import styles from "./public-site.module.css";
-
-const NAV_ENHANCEMENT = `(()=>{
-const h=document.currentScript?.closest("header"),m=h?.querySelector("details[data-mobile-menu]");
-if(!h||!m)return;
-const close=(f)=>{if(m.open){m.open=false;if(f)m.querySelector("summary")?.focus();}};
-h.addEventListener("click",(e)=>{const t=e.target;if(t instanceof Element&&(t.closest("[data-scrim]")||(t.closest("details[data-mobile-menu] a")&&!t.closest("summary"))))close(false);});
-h.addEventListener("focusout",(e)=>{if(e.relatedTarget instanceof Node&&!m.contains(e.relatedTarget))close(false);});
-document.addEventListener("pointerdown",(e)=>{if(e.target instanceof Node&&!m.contains(e.target))close(false);});
-document.addEventListener("keydown",(e)=>{if(e.key==="Escape"&&m.open)close(true);});
-})();`;
+import { MobileMenu, SiteFrame } from "./site-frame";
 
 const translatedPages = new Set<string>(publicPages);
 
@@ -109,7 +99,7 @@ function languageSwitch(
 
 export async function SiteShell({
     language,
-    page = "home",
+    page,
     currentPath,
     languageHref,
     adaptiveSurface = page === "guide" || page === "guideIndex",
@@ -117,7 +107,7 @@ export async function SiteShell({
     children,
 }: {
     language: PublicLanguage;
-    page?: ShellPage;
+    page: ShellPage;
     currentPath?: string;
     languageHref?: string;
     adaptiveSurface?: boolean;
@@ -199,83 +189,44 @@ export async function SiteShell({
     );
 
     return (
-        <div
+        <SiteFrame
+            language={language}
+            page={page}
             className={styles.site}
-            data-page={page}
-            data-surface={adaptiveSurface ? "adaptive" : undefined}
-        >
-            {includeMotion && (
-                <link
-                    rel="stylesheet"
-                    href={
-                        "/solar/motion.css?v=" +
-                        (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
-                    }
-                    precedence="default"
-                />
-            )}
-            <a className={styles.skip} href="#main-content">
-                {copy.skip}
-            </a>
-            <header className={styles.hdr}>
-                <div className={styles.bar}>
-                    <a className={styles.brand} href={home}>
-                        <Brand surface="light" />
-                    </a>
-                    <nav className={styles.nav} aria-label={navLabel}>
-                        {links}
-                    </nav>
-                    <div className={styles.act}>
-                        <LanguageLink
-                            className={`${styles.lang} ${styles.deskAct}`}
-                            href={switchHref}
-                            language={other}
-                        >
-                            {otherLabel}
-                        </LanguageLink>
-                        <a
-                            className={`${styles.login} ${styles.deskAct}`}
-                            href={signInHref}
-                        >
-                            {copy.login}
+            skipClassName={styles.skip}
+            adaptive={adaptiveSurface}
+            motion={includeMotion}
+            header={
+                <header className={styles.hdr}>
+                    <div className={styles.bar}>
+                        <a className={styles.brand} href={home}>
+                            <Brand surface="light" />
                         </a>
-                        <a className={styles.trial} href={trialHref}>
-                            {copy.trial}
-                        </a>
-                        <details className={styles.mob} data-mobile-menu="">
-                            <summary
-                                aria-label={language === "tr" ? "Menü" : "Menu"}
+                        <nav className={styles.nav} aria-label={navLabel}>
+                            {links}
+                        </nav>
+                        <div className={styles.act}>
+                            <LanguageLink
+                                className={`${styles.lang} ${styles.deskAct}`}
+                                href={switchHref}
+                                language={other}
                             >
-                                <svg
-                                    width="24"
-                                    height="24"
-                                    viewBox="0 0 24 24"
-                                    aria-hidden="true"
-                                >
-                                    <line
-                                        data-menu-bar="top"
-                                        x1="2"
-                                        y1="8"
-                                        x2="22"
-                                        y2="8"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                    />
-                                    <line
-                                        data-menu-bar="bottom"
-                                        x1="2"
-                                        y1="16"
-                                        x2="22"
-                                        y2="16"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                        strokeLinecap="round"
-                                    />
-                                </svg>
-                            </summary>
-                            <div data-scrim="" aria-hidden="true" />
-                            <nav aria-label={navLabel}>
+                                {otherLabel}
+                            </LanguageLink>
+                            <a
+                                className={`${styles.login} ${styles.deskAct}`}
+                                href={signInHref}
+                            >
+                                {copy.login}
+                            </a>
+                            <a className={styles.trial} href={trialHref}>
+                                {copy.trial}
+                            </a>
+                            <MobileMenu
+                                language={language}
+                                className={styles.mob}
+                                script={includeMotion ? { nonce } : null}
+                            >
                                 <div
                                     className={styles.mobTop}
                                     data-mobile-top=""
@@ -295,117 +246,122 @@ export async function SiteShell({
                                     </a>
                                 </div>
                                 {links}
-                            </nav>
-                        </details>
+                            </MobileMenu>
+                        </div>
                     </div>
-                </div>
-                {includeMotion && (
-                    <script
-                        nonce={nonce}
-                        dangerouslySetInnerHTML={{ __html: NAV_ENHANCEMENT }}
-                    />
-                )}
-            </header>
-            {children}
-            <footer className={styles.ftr}>
-                <div className={styles.foot}>
-                    <div>
-                        <a className={styles.brand} href={home}>
-                            <Brand surface="light" />
-                        </a>
-                    </div>
-                    <nav aria-label={language === "en" ? "Footer" : "Alt menü"}>
-                        {language === "tr" ? (
-                            <>
-                                {hasTrMethod && (
+                </header>
+            }
+            footer={
+                <footer className={styles.ftr}>
+                    <div className={styles.foot}>
+                        <div>
+                            <a className={styles.brand} href={home}>
+                                <Brand surface="light" />
+                            </a>
+                        </div>
+                        <nav
+                            aria-label={
+                                language === "en" ? "Footer" : "Alt menü"
+                            }
+                        >
+                            {language === "tr" ? (
+                                <>
+                                    {hasTrMethod && (
+                                        <a
+                                            href={turkishMethodologyPath}
+                                            aria-current={currentFor(
+                                                turkishMethodologyPath,
+                                            )}
+                                        >
+                                            Nasıl ölçüyoruz
+                                        </a>
+                                    )}
                                     <a
-                                        href={turkishMethodologyPath}
+                                        href={calculatorHubPath}
                                         aria-current={currentFor(
-                                            turkishMethodologyPath,
+                                            calculatorHubPath,
                                         )}
                                     >
-                                        Nasıl ölçüyoruz
+                                        Hesaplayıcılar
                                     </a>
+                                    <a
+                                        href={guideListPath}
+                                        aria-current={currentFor(guideListPath)}
+                                    >
+                                        Rehberler
+                                    </a>
+                                </>
+                            ) : (
+                                <>
+                                    <a
+                                        href={methodologyPath}
+                                        aria-current={currentFor(
+                                            methodologyPath,
+                                        )}
+                                    >
+                                        How we measure
+                                    </a>
+                                    <a
+                                        href={eu15Path}
+                                        aria-current={currentFor(eu15Path)}
+                                    >
+                                        EU 15-min
+                                    </a>
+                                    <a
+                                        href={timestampAlignmentPath}
+                                        aria-current={currentFor(
+                                            timestampAlignmentPath,
+                                        )}
+                                    >
+                                        Timestamp alignment
+                                    </a>
+                                </>
+                            )}
+                            <a
+                                href={publicPath(language, "terms")}
+                                aria-current={currentFor(
+                                    publicPath(language, "terms"),
                                 )}
-                                <a
-                                    href={calculatorHubPath}
-                                    aria-current={currentFor(calculatorHubPath)}
-                                >
-                                    Hesaplayıcılar
-                                </a>
-                                <a
-                                    href={guideListPath}
-                                    aria-current={currentFor(guideListPath)}
-                                >
-                                    Rehberler
-                                </a>
-                            </>
-                        ) : (
-                            <>
-                                <a
-                                    href={methodologyPath}
-                                    aria-current={currentFor(methodologyPath)}
-                                >
-                                    How we measure
-                                </a>
-                                <a
-                                    href={eu15Path}
-                                    aria-current={currentFor(eu15Path)}
-                                >
-                                    EU 15-min
-                                </a>
-                                <a
-                                    href={timestampAlignmentPath}
-                                    aria-current={currentFor(
-                                        timestampAlignmentPath,
-                                    )}
-                                >
-                                    Timestamp alignment
-                                </a>
-                            </>
-                        )}
-                        <a
-                            href={publicPath(language, "terms")}
-                            aria-current={currentFor(
-                                publicPath(language, "terms"),
-                            )}
-                        >
-                            {copy.terms}
-                        </a>
-                        <a
-                            href={publicPath(language, "privacy")}
-                            aria-current={currentFor(
-                                publicPath(language, "privacy"),
-                            )}
-                        >
-                            {copy.privacy}
-                        </a>
-                        <a
-                            href={publicPath(language, "data-processing")}
-                            aria-current={currentFor(
-                                publicPath(language, "data-processing"),
-                            )}
-                        >
-                            {copy.dataProcessing}
-                        </a>
-                        <a
-                            href={publicPath(language, "data-sources")}
-                            aria-current={currentFor(
-                                publicPath(language, "data-sources"),
-                            )}
-                        >
-                            {copy.dataSources}
-                        </a>
-                        <a
-                            href={contactHref}
-                            aria-current={currentFor(contactHref)}
-                        >
-                            {copy.contact}
-                        </a>
-                        <ContactEmail />
-                    </nav>
-                </div>
-            </footer>
-        </div>
+                            >
+                                {copy.terms}
+                            </a>
+                            <a
+                                href={publicPath(language, "privacy")}
+                                aria-current={currentFor(
+                                    publicPath(language, "privacy"),
+                                )}
+                            >
+                                {copy.privacy}
+                            </a>
+                            <a
+                                href={publicPath(language, "data-processing")}
+                                aria-current={currentFor(
+                                    publicPath(language, "data-processing"),
+                                )}
+                            >
+                                {copy.dataProcessing}
+                            </a>
+                            <a
+                                href={publicPath(language, "data-sources")}
+                                aria-current={currentFor(
+                                    publicPath(language, "data-sources"),
+                                )}
+                            >
+                                {copy.dataSources}
+                            </a>
+                            <a
+                                href={contactHref}
+                                aria-current={currentFor(contactHref)}
+                            >
+                                {copy.contact}
+                            </a>
+                            <ContactEmail />
+                        </nav>
+                    </div>
+                </footer>
+            }
+        >
+            {children}
+        </SiteFrame>
     );
 }

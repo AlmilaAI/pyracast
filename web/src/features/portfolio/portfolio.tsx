@@ -8,14 +8,19 @@ import { useOffline } from "@/lib/connection";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
-import { routes } from "@/lib/routes";
+import { useSearchParams } from "next/navigation";
+import { api } from "@/lib/api/client";
+import { AppLink } from "@/ui/app-link";
+import { routes, routeId } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
+import { AccountWarnings, hasDataProblem } from "@/ui/plant-link";
 import { PlantList } from "./plant-list";
 import { PendingOutagesStrip } from "./pending-outages";
 import { matchesSearch } from "./portfolio-search";
 import { useTomorrow } from "./tomorrow";
+import { UnreachableLine } from "./unreachable-line";
 
 import "./portfolio-exports.css";
 import {
@@ -77,7 +82,102 @@ const SITE_STATUSES: readonly SiteStatus[] = [
     "suspended",
 ];
 
+type Station = components["schemas"]["StationOutput"];
+
+function AddFromStation({
+    index,
+    tenant,
+    account,
+    revision,
+}: {
+    tenant: number;
+    account: number;
+    revision: number;
+    index: number;
+}) {
+    const t = useTranslations("Connections");
+    const navigate = useNavigate();
+    const refresh = useRefresh();
+    const back = routes.settings(tenant, account);
+    const [state, setState] = useState<
+        | { kind: "loading" | "failed" }
+        | { kind: "ready"; station: Station }
+        | { kind: "saved"; name: string }
+    >({ kind: "loading" });
+    useEffect(() => {
+        let current = true;
+        void api
+            .get("/api/tenants/{tenant_id}/links/", {
+                path: { tenant_id: tenant },
+                query: { account },
+            })
+            .then(
+                (data) => {
+                    if (!current) return;
+                    const row = data.accounts.find(
+                        (a) => a.id === account && a.revision === revision,
+                    );
+                    const station = row?.stations[index - 1];
+                    setState(
+                        station
+                            ? { kind: "ready", station }
+                            : { kind: "failed" },
+                    );
+                },
+                () => {
+                    if (current) setState({ kind: "failed" });
+                },
+            );
+        return () => {
+            current = false;
+        };
+    }, [account, tenant, revision, index]);
+    return (
+        <>
+            <AppLink href={back}>← {t("links")}</AppLink>
+            {state.kind !== "ready" && <h1>{t("add")}</h1>}
+            {state.kind === "loading" && <progress />}
+            {state.kind === "failed" && <Notice error>{t("error")}</Notice>}
+            {state.kind === "saved" && (
+                <Notice>{t("created", { name: state.name })}</Notice>
+            )}
+            {state.kind === "ready" && (
+                <PlantOnboarding
+                    tenant={tenant}
+                    station={state.station}
+                    onOpen={(site) => navigate(routes.plant(tenant, site))}
+                    onCancel={() => navigate(back, "replace")}
+                    onCreated={(site) => {
+                        setState({ kind: "saved", name: site.name });
+                        void refresh.workspace(tenant);
+                    }}
+                />
+            )}
+        </>
+    );
+}
+
 export function Portfolio() {
+    const { tenant } = useWorkspace();
+    const search = useSearchParams();
+    const { write } = useWorkspaceCapabilities();
+    const account = routeId(search.get("connection") ?? undefined);
+    const revision = routeId(search.get("revision") ?? undefined);
+    const index = routeId(search.get("station") ?? undefined);
+    if (tenant.plant_links && write && account && revision && index)
+        return (
+            <AddFromStation
+                key={`${tenant.id}-${account}-${revision}-${index}`}
+                index={index}
+                tenant={tenant.id}
+                account={account}
+                revision={revision}
+            />
+        );
+    return <Plants />;
+}
+
+function Plants() {
     const t = useTranslations("Dashboard");
     const exportsT = useTranslations("PortfolioExports");
     const onboarding = useTranslations("PlantOnboarding");
@@ -169,18 +269,29 @@ export function Portfolio() {
     const presentStatuses = SITE_STATUSES.filter((value) =>
         rows.some((site) => site.status === value),
     );
+    const links = useTranslations("Connections");
+    const connected = rows.some((s) => s.link);
+    const unlinked = connected ? rows.filter((s) => s.link === null).length : 0;
+    const problems = rows.filter(hasDataProblem).length;
     const showSearch = rows.length >= FILTER_THRESHOLD;
     const showStatusFilter =
-        rows.length >= FILTER_THRESHOLD && presentStatuses.length > 1;
+        showSearch &&
+        (presentStatuses.length > 1 || problems > 0 || unlinked > 0);
     const activeSearch = showSearch ? search : "";
     const activeStatus =
         showStatusFilter &&
-        (status === "all" || presentStatuses.includes(status as SiteStatus))
+        (status === "all" ||
+            (status === "unlinked" && unlinked > 0) ||
+            (status === "problem" && problems > 0) ||
+            presentStatuses.includes(status as SiteStatus))
             ? status
             : "all";
     const filtered = rows.filter(
         (site) =>
-            (activeStatus === "all" || site.status === activeStatus) &&
+            (activeStatus === "all" ||
+                (activeStatus === "problem" && hasDataProblem(site)) ||
+                (activeStatus === "unlinked" && site.link === null) ||
+                site.status === activeStatus) &&
             matchesSearch(site, activeSearch, locale),
     );
     const deletedPlants = canManage && !creating && (
@@ -248,6 +359,7 @@ export function Portfolio() {
                     )}
                 </div>
             </div>
+            {canManage && <UnreachableLine tenantId={tenant.id} />}
             <PendingOutagesStrip key={tenant.id} tenantId={tenant.id} />
             {!creating && exportsOpen && (
                 <section
@@ -359,6 +471,9 @@ export function Portfolio() {
                 </>
             ) : (
                 <section className="panel" aria-label={t("plants")}>
+                    {connected && (
+                        <AccountWarnings sites={rows} tenant={tenant.id} />
+                    )}
                     {(showSearch || showStatusFilter) && (
                         <div className="portfolio-toolbar">
                             {showSearch && (
@@ -384,6 +499,16 @@ export function Portfolio() {
                                     <option value="all">
                                         {t("allStatuses")}
                                     </option>
+                                    {problems > 0 && (
+                                        <option value="problem">
+                                            {links("problems")} ({problems})
+                                        </option>
+                                    )}
+                                    {unlinked > 0 && (
+                                        <option value="unlinked">
+                                            {links("unlinked")} ({unlinked})
+                                        </option>
+                                    )}
                                     {presentStatuses.map((value) => (
                                         <option key={value} value={value}>
                                             {label("RegionStatus", value)}
@@ -425,6 +550,7 @@ export function Portfolio() {
                         <PlantList
                             tenant={tenant.id}
                             sites={filtered}
+                            connected={connected}
                             tomorrow={tomorrow}
                         />
                     ) : (

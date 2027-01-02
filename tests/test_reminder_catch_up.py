@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage as ParsedMessage
 from functools import partial
+from html import unescape
 from threading import Barrier
 from types import SimpleNamespace
 from typing import Any, cast
@@ -28,6 +29,7 @@ from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.operations import save_incident
 from pyracast.mail.errors import NotSentError
 from pyracast.mail.smtp import EmailBackend as SmtpBackend
+from pyracast.method_forecasts.issued_days import day_without_figures
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.notifications import jobs
 from pyracast.notifications.jobs import (
@@ -39,12 +41,13 @@ from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDeliver
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.notifications.send_window import regular_slot
+from pyracast.notifications.send_window import is_late, regular_slot
 from pyracast.plants.models import MethodIssue, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.concurrency import behind_held_statement, paused_in
 from tests.support.domain import System
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_email import (
     MORNING,
     TODAY,
@@ -74,20 +77,16 @@ ISTANBUL = ZoneInfo("Europe/Istanbul")
 DAY = timedelta(days=1)
 SECOND = timedelta(seconds=1)
 MINUTE = timedelta(minutes=1)
-DUE = {
-    "en": "Sent late (due at {}).",
-    "tr": "Ge\u00e7 g\u00f6nderildi (planlanan saat {}).",
+STALE = "Showing the previous forecast."
+CARRIED = {
+    "en": "This email carries the {} forecast; the latest is in Pyracast.",
+    "tr": "Bu e-postada {} tahmini var; en g\u00fcncel h\u00e2li Pyracast'te.",
 }
-STALE = "The forecast could not be updated."
 
 
 def local(clock: str, *, day: int = 0) -> datetime:
     moment = datetime.combine(TODAY + timedelta(days=day), time.fromisoformat(clock), ISTANBUL)
     return moment.astimezone(UTC)
-
-
-def due_line(language: str = "en") -> str:
-    return DUE[language].format("09:00")
 
 
 @dataclass
@@ -175,16 +174,24 @@ def html(message: EmailMultiAlternatives) -> str:
     return content
 
 
+def says_what_it_carries(message: EmailMultiAlternatives, clock: str, language: str = "en") -> bool:
+    line = CARRIED[language].format(clock)
+    counts = {message.body.count(line), unescape(html(message)).count(line)}
+    assert counts in ({0}, {1})
+    return counts == {1}
+
+
 def assert_sent(
     delivery_id: int, *, issue_id: int | None, kind: str, late: bool, stale: bool
 ) -> EmailMultiAlternatives:
     delivery = stored(delivery_id)
     assert delivery.status == "sent"
     assert (delivery.method_issue_id, delivery.forecast_kind) == (issue_id, kind)
+    assert is_late(delivery) is late
     message = only_mail()
     for part in (message.body, html(message)):
-        assert (due_line() in part) is late
         assert (STALE in part) is stale
+        assert ("This email carries" in part) is late
     return message
 
 
@@ -264,7 +271,7 @@ def cycle(now: datetime) -> list[bool]:
 
 
 @pytest.mark.parametrize("created", ["at-recovery", "before-the-outage"])
-def test_a_reminder_missed_by_hours_is_sent_once_at_recovery_with_its_due_time(
+def test_a_reminder_missed_by_hours_is_sent_once_at_recovery(
     created: str,
 ) -> None:
     _, schedule = configured()
@@ -280,10 +287,7 @@ def test_a_reminder_missed_by_hours_is_sent_once_at_recovery_with_its_due_time(
     delivery = stored(delivery_id)
     assert (delivery.status, delivery.attempts) == ("sent", 1)
     assert NotificationDelivery.objects.filter(schedule=schedule).count() == 1
-    (transaction,) = script.transactions
-    message = parsed(transaction.data)
-    for kind in ("plain", "html"):
-        assert due_line() in wire_part(message, kind)
+    assert len(script.transactions) == 1
 
 
 @pytest.mark.parametrize("published", [True, False], ids=["published", "job-still-pending"])
@@ -355,7 +359,7 @@ def test_a_retry_frozen_before_an_outage_is_recomposed_once_overdue(site: Site) 
     fresh = todays(site, local("09:40"))
     with recording() as sent:
         assert process_notification(delivery_id, local("11:00"))
-    (message,) = sent
+    assert len(sent) == 1
     delivery = stored(delivery_id)
     assert (delivery.status, delivery.method_issue_id, delivery.forecast_kind) == (
         "sent",
@@ -367,7 +371,6 @@ def test_a_retry_frozen_before_an_outage_is_recomposed_once_overdue(site: Site) 
         local("11:00"),
         2,
     )
-    assert due_line() in message.body
 
 
 def test_a_refused_freeze_is_resent_within_its_window_and_recomposed_once_overdue(
@@ -393,10 +396,9 @@ def test_a_refused_freeze_is_resent_within_its_window_and_recomposed_once_overdu
     assert stored(delivery_id).prepared_at == local("09:00")
     with recording() as sent:
         assert process_notification(delivery_id, local("11:01"))
-    (message,) = sent
+    assert len(sent) == 1
     delivery = stored(delivery_id)
     assert (delivery.method_issue_id, delivery.forecast_kind) == (fresh.pk, "current")
-    assert due_line() in message.body
 
 
 def test_an_on_time_reminder_deferred_to_its_deadline_keeps_it(site: Site) -> None:
@@ -506,7 +508,7 @@ def test_a_late_deferral_claimed_after_its_deadline_is_sent_without_a_second_wai
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_a_failed_recomposition_sends_the_plain_notice_with_its_due_time(
+def test_a_failed_recomposition_sends_the_plain_notice(
     site: Site, monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     ReminderSchedule.objects.filter(pk=site.schedule.pk).update(language=language)
@@ -529,7 +531,11 @@ def test_a_failed_recomposition_sends_the_plain_notice_with_its_due_time(
         None,
         local("11:00"),
     )
-    assert due_line(language) in message.body
+    assert {
+        "en": "This email has no forecast for tomorrow; the latest is in Pyracast.",
+        "tr": "Bu e-postada yarının tahmini yok; en güncel hâli Pyracast'te.",  # noqa: RUF001 -- Turkish copy.
+    }[language] in message.body
+    assert {"en": "being prepared", "tr": "haz\u0131rlan\u0131yor"}[language] not in message.body
     assert "MWh" not in message.body
     assert not message.attachments
 
@@ -550,16 +556,87 @@ def test_a_retry_after_the_last_update_promises_no_other_email(
     with recording() as sent:
         assert process_notification(delivery_id, local("15:26"))
     (after,) = sent
-    promise = "If it becomes ready, we will email you again by 15:25."
-    assert promise in refused["body"]
+    absent = "This email has no forecast for tomorrow; the latest is in Pyracast."
+    promise = "If it is ready by 15:24, we will email you again."
+    assert absent in refused["body"]
+    assert (promise in refused["body"]) is not plain
+    assert absent in after.body
     assert promise not in after.body
-    assert "Tomorrow's forecast is not ready yet." in after.body
+    assert "in this email" in refused["subject"]
+    assert after.subject == refused["subject"]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_a_late_email_says_which_forecast_it_carries_as_the_page_may_show_a_newer_one(
+    site: Site, language: str
+) -> None:
+    ReminderSchedule.objects.filter(pk=site.schedule.pk).update(language=language)
+    carried = todays(site, local("08:50"))
+    newer = issue(site.facts, TOMORROW, local("09:35"), 90, reference=local("09:35"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
+    delivery_id = reminder(local("10:00"))
+    assert process_notification(delivery_id, local("10:00"))
+    message = only_mail()
+    assert stored(delivery_id).method_issue_id == carried.pk
+    shown = day_without_figures(site.facts.plant_id, TOMORROW, local("10:00"))
+    assert shown is not None
+    assert shown.issue == newer
+    assert says_what_it_carries(message, "08:50", language)
+    sheet = attached_sheet(message)
+    assert all("Pyracast'te" not in str(cell.value) for row in sheet.iter_rows() for cell in row)
+
+
+def test_a_late_email_dates_an_earlier_days_forecast_with_its_day(site: Site) -> None:
+    yesterdays(site)
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
+    delivery_id = reminder(local("11:00"))
+    assert process_notification(delivery_id, local("11:00"))
+    assert says_what_it_carries(only_mail(), "9 Nov, 08:40")
+
+
+def test_an_email_without_a_forecast_the_page_shows_speaks_only_of_itself(site: Site) -> None:
+    issue(site.facts, TOMORROW, local("09:35"), 90, reference=local("09:35"))
+    earlier_forecast(site.facts)
+    finish(morning_job(site, SlotStatus.PENDING), local("09:35"))
+    delivery_id = reminder(local("10:00"))
+    assert process_notification(delivery_id, local("10:00"))
+    message = only_mail()
+    assert "no forecast for Wed 11 Nov in this email" in message.subject
+    assert (
+        "This email has no forecast for tomorrow; the latest is in Pyracast. "
+        "If it is ready by 15:24, we will email you again." in message.body
+    )
+    for part in (message.body, html(message)):
+        assert "being prepared" not in part
+        assert "This email carries" not in part
+
+
+@pytest.mark.parametrize(
+    ("status", "goes_on"),
+    [
+        (SlotStatus.RUNNING, True),
+        (SlotStatus.RETRY, True),
+        (SlotStatus.FAILED, False),
+        (SlotStatus.SUCCEEDED, False),
+    ],
+)
+def test_a_forecast_is_called_in_preparation_only_while_its_round_works_on_it(
+    site: Site, status: SlotStatus, goes_on: bool
+) -> None:
+    earlier_forecast(site.facts)
+    morning_job(site, status, due=local("09:20"))
+    delivery_id = reminder()
+    assert process_notification(delivery_id, local("09:06"))
+    message = only_mail()
+    assert ("forecast for Wed 11 Nov in preparation" in message.subject) is goes_on
+    assert ("no forecast for Wed 11 Nov in this email" in message.subject) is not goes_on
+    for part in (str(message.body), unescape(html(message))):
+        assert ("Tomorrow's forecast is being prepared." in part) is goes_on
+        assert ("This email has no forecast for tomorrow" in part) is not goes_on
 
 
 @pytest.mark.parametrize("missing", ["tomorrow", "today"])
-def test_a_late_reminder_with_one_day_missing_says_when_it_was_due(
-    site: Site, missing: str
-) -> None:
+def test_a_late_reminder_names_its_missing_day(site: Site, missing: str) -> None:
     if missing == "tomorrow":
         issue(site.facts, TODAY, MORNING - DAY, 40)
     else:
@@ -568,10 +645,13 @@ def test_a_late_reminder_with_one_day_missing_says_when_it_was_due(
     delivery_id = reminder(local("11:00"))
     assert process_notification(delivery_id, local("11:00"))
     message = only_mail()
-    assert due_line() in message.body
-    assert due_line() in html(message)
-    gap = "Tomorrow's forecast is not ready yet." if missing == "tomorrow" else "No forecast data"
+    gap = (
+        "This email has no forecast for tomorrow; the latest is in Pyracast."
+        if missing == "tomorrow"
+        else "No forecast data"
+    )
     assert gap in message.body
+    assert says_what_it_carries(message, "10:20") is (missing == "today")
     assert ("140.00 MWh" in message.body) is (missing == "today")
 
 
@@ -640,7 +720,7 @@ def test_a_late_reminder_does_not_wait_when_its_figure_is_already_published(
     )
     if published == "old-location":
         assert catch_up.configuration_id is not None
-        PlantConfiguration.objects.filter(pk=catch_up.configuration_id).update(latitude=41.5)
+        replace_rows(PlantConfiguration.objects.filter(pk=catch_up.configuration_id), latitude=41.5)
     morning_job(site, SlotStatus.PENDING, phase=SlotPhase.CATCH_UP, due=local("11:35"))
     delivery_id = reminder(local("11:30"))
     if published != "issued":
@@ -1002,8 +1082,7 @@ def test_two_claims_and_a_dispatcher_cycle_at_recovery_send_one_email() -> None:
     with smtp_wire() as script:
         in_parallel(claim, claim, partial(cycle, recovery))
     assert stored(delivery_id).status == "sent"
-    (transaction,) = script.transactions
-    assert plain_text(transaction.data).count(due_line()) == 1
+    assert len(script.transactions) == 1
 
 
 def test_a_crash_after_the_marker_is_never_resent(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1049,9 +1128,7 @@ def test_a_temporary_refusal_then_an_acceptance_sends_one_late_email() -> None:
         assert process_notification(delivery_id, stored(delivery_id).available_at)
     delivery = stored(delivery_id)
     assert (delivery.status, delivery.attempts) == ("sent", 2)
-    accepted = script.transactions[1:]
-    assert len(accepted) == 1
-    assert due_line() in plain_text(accepted[0].data)
+    assert len(script.transactions) == 2
 
 
 @pytest.mark.parametrize(
@@ -1144,14 +1221,13 @@ def test_a_freeze_whose_lease_expired_in_an_outage_is_recomposed_once() -> None:
     assert (delivery.status, delivery.available_at, delivery.attempts) == ("retry", recovery, 1)
     with recording() as sent:
         assert process_notification(delivery_id, recovery)
-    (message,) = sent
+    assert len(sent) == 1
     delivery = stored(delivery_id)
     assert (delivery.preparation_deadline, delivery.prepared_at, delivery.attempts) == (
         local("11:45"),
         recovery,
         2,
     )
-    assert due_line() in message.body
 
 
 @pytest.mark.parametrize("state", ["pending", "retry"])
@@ -1179,9 +1255,7 @@ def test_parallel_claims_of_a_late_reminder_move_its_deadline_and_send_once(
     delivery = stored(delivery_id)
     assert (delivery.status, delivery.attempts) == ("sent", before + 1)
     assert (delivery.preparation_deadline, delivery.prepared_at) == (local("13:15"), recovery)
-    accepted = script.transactions[1:] if state == "retry" else script.transactions
-    (transaction,) = accepted
-    assert plain_text(transaction.data).count(due_line()) == 1
+    assert len(script.transactions) == (2 if state == "retry" else 1)
 
 
 def queued() -> int:
@@ -1301,29 +1375,6 @@ def test_a_lease_that_expires_after_midnight_is_never_retried(marked: bool, stat
     assert not process_notification(delivery_id, local("00:00:01", day=1))
     delivery = stored(delivery_id)
     assert (delivery.status, delivery.attempts) == (status, 0)
-
-
-@pytest.mark.parametrize("language", ["en", "tr"])
-@pytest.mark.parametrize("data", ["saved", "none"])
-def test_a_late_email_says_when_it_was_due_in_its_language_and_not_in_its_workbook(
-    site: Site, language: str, data: str
-) -> None:
-    ReminderSchedule.objects.filter(pk=site.schedule.pk).update(language=language)
-    earlier_forecast(site.facts)
-    if data == "saved":
-        yesterdays(site)
-    finish(morning_job(site, SlotStatus.PENDING), local("10:20"))
-    delivery_id = reminder(local("11:00"))
-    assert process_notification(delivery_id, local("11:00"))
-    message = only_mail()
-    line = due_line(language)
-    assert message.body.count(line) == 1
-    assert html(message).count(line) == 1
-    if data == "saved":
-        sheet = attached_sheet(message)
-        assert all(line not in str(cell.value) for row in sheet.iter_rows() for cell in row)
-    else:
-        assert not message.attachments
 
 
 def viewer_of(system: System) -> User:

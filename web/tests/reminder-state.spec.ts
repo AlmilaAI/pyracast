@@ -92,6 +92,7 @@ async function reminders(
             recipient_count: 1,
             recipients: [user.email],
             recipient_roles: null,
+            returned: null,
             collected_at: null,
             source_age_seconds: null,
             sent_at: null,
@@ -178,6 +179,7 @@ for (const role of ["admin", "viewer"] as const) {
                 recipient_count: 1,
                 recipients: role === "admin" ? [user.email] : null,
                 recipient_roles: null,
+                returned: null,
                 collected_at: "2026-01-01T04:50:00Z",
                 source_age_seconds: 600,
                 sent_at: "2026-01-01T05:00:00Z",
@@ -210,8 +212,8 @@ for (const role of ["admin", "viewer"] as const) {
             const currentRow = items.nth(1);
             const sentence =
                 language === "en"
-                    ? "Newer forecast data was not available."
-                    : "Daha yeni tahmin verisi alınamadı.";
+                    ? "Prepared with the previous forecast."
+                    : "Önceki tahminle hazırlandı.";
 
             await expect(
                 savedRow.getByText(sentence, { exact: true }),
@@ -344,7 +346,7 @@ for (const [last_error, status, shown] of [
     [
         "provisional_forecast",
         "skipped",
-        "The forecast email starts after 14 days of production.",
+        "The forecast emails start once there are 14 days of production.",
     ],
     [
         "cancelled_by_settings_change",
@@ -370,6 +372,7 @@ for (const [last_error, status, shown] of [
                 recipient_count: 1,
                 recipients: [user.email],
                 recipient_roles: null,
+                returned: null,
                 collected_at: null,
                 source_age_seconds: null,
                 sent_at: null,
@@ -435,12 +438,12 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
         startsOn: null,
         line: reason("gathering_history", "production_file"),
         sentence: {
-            en: "Upload a production file of at least the last three weeks.",
-            tr: "En az son üç haftanın üretim dosyasını yükleyin.",
+            en: "Upload hourly production for at least the last 14 days (ideally 3 weeks).",
+            tr: "En az son 14 günün saatlik üretimini yükleyin (önerimiz 3 hafta).",
         },
         readonly: {
-            en: "The workspace administrator needs to upload a production file of at least the last three weeks.",
-            tr: "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+            en: "The workspace administrator needs to upload hourly production for at least the last 14 days (ideally 3 weeks).",
+            tr: "Çalışma alanı yöneticisinin en az son 14 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta).",
         },
         link: { en: "Upload production file", tr: "Üretim dosyası yükle" },
         href: `/app/w/1/plants/${region.id}/production/#production-import`,
@@ -539,7 +542,7 @@ test("the settings say that the first forecast email waits for 14 days of produc
         starts_on: null,
     });
     await expect((await openEmail(page)).getByRole("status")).toHaveText(
-        "The forecast email starts after 14 days of production.",
+        "The forecast emails start once there are 14 days of production.",
     );
 });
 
@@ -710,6 +713,7 @@ for (const role of ["admin", "viewer"] as const) {
                     recipient_count: null,
                     recipients: null,
                     recipient_roles: null,
+                    returned: null,
                     collected_at: null,
                     source_age_seconds: null,
                     sent_at: null,

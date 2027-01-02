@@ -55,6 +55,7 @@ from pyracast.plants.performance import ComparedDay, ComparisonResult, plant_pro
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere, paused_in
+from tests.support.immutable_rows import replace_rows
 from tests.support.incidents import incident
 from tests.support.invariants import stored_again
 from tests.support.method_issues import (
@@ -1047,7 +1048,7 @@ def test_a_missing_day_is_estimated_at_the_corrected_meter_point(
 ) -> None:
     inverters_at_the_export_limit(site)
     if registered_later:
-        PlantConfiguration.objects.filter(plant=site.plant).update(created_at=NOW)
+        replace_rows(PlantConfiguration.objects.filter(plant=site.plant), created_at=NOW)
     training(site, DAY - 75 * STEP, DAY)
     correct_meter_point(site)
     for offset in range(76):

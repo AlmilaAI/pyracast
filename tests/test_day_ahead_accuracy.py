@@ -27,6 +27,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.meter_periods import meter_source
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
@@ -367,9 +368,9 @@ def test_the_command_refuses_what_it_cannot_score(series_reads: SeriesReads) -> 
     assert str(refusal(*span_arguments(read, yesterday, TODAY))) == "Choose days before today."
     zone_refusal = "The day-ahead decision time is defined only for plants in Europe/Istanbul."
     current = PlantConfiguration.objects.filter(pk=configuration_of(read).pk)
-    current.update(timezone="Europe/Berlin")
+    replace_rows(current, timezone="Europe/Berlin")
     assert str(refusal(*span_arguments(read, yesterday, yesterday))) == zone_refusal
-    current.update(timezone=MARKET.key)
+    replace_rows(current, timezone=MARKET.key)
     Region.objects.filter(pk=read.system.region.pk).update(timezone="Europe/Berlin")
     assert str(refusal(*span_arguments(read, yesterday, yesterday))) == zone_refusal
     Region.objects.filter(pk=read.system.region.pk).update(timezone=MARKET.key, deleted_at=NOW)

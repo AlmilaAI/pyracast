@@ -1,13 +1,21 @@
+.close {
+    width: min(88%, 1600px);
+    margin: auto;
+    padding: var(--space-10) 0;
+}
+main[data-instrument-page] .close {
+    width: 100%;
+}
 .finder {
     max-width: 29rem;
-    margin-top: var(--space-5);
     font-size: 1rem;
     position: relative;
-    scroll-margin-top: var(--space-8);
 }
 .finder label {
     display: block;
+    font-size: 1.6rem;
     font-weight: 650;
+    letter-spacing: -0.04em;
 }
 .field,
 .results {
@@ -70,7 +78,7 @@
 }
 .results {
     position: absolute;
-    top: calc(100% + 4px);
+    bottom: calc(100% + 4px);
     left: 0;
     right: 0;
     overflow: hidden;
@@ -149,40 +157,6 @@
 .fallback {
     display: none;
 }
-.close,
-.close address {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--space-5);
-    font-style: normal;
-}
-.close {
-    width: min(88%, 1600px);
-    margin: auto;
-    padding: var(--space-10) 0;
-}
-main[data-instrument-page] .close {
-    width: 100%;
-}
-.close address {
-    flex-direction: column;
-    align-items: end;
-    gap: var(--space-1);
-}
-.close .finder {
-    width: 100%;
-    margin: 0;
-}
-.close label {
-    font-size: 1.6rem;
-    letter-spacing: -0.04em;
-}
-.close .results {
-    top: auto;
-    bottom: calc(100% + 4px);
-}
 .sr {
     position: absolute;
     clip-path: inset(50%);
@@ -191,24 +165,14 @@ main[data-instrument-page] .close {
     overflow: hidden;
 }
 @media (max-width: 1160px) {
-    .finder {
-        margin-top: var(--space-4);
-        width: 88%;
-    }
     .close {
         width: 91%;
     }
 }
-@media (max-width: 900px) {
-    .close address {
-        align-items: start;
-    }
-}
 @media (max-width: 740px) {
     .finder {
-        margin-top: var(--space-4);
+        max-width: none;
         font-size: 0.95rem;
-        width: 100%;
     }
     .field input {
         height: 46px;
@@ -216,9 +180,6 @@ main[data-instrument-page] .close {
     }
     .finder .note {
         margin-top: var(--space-1);
-    }
-    .close .finder {
-        max-width: 100%;
     }
 }
 @media (scripting: none) {

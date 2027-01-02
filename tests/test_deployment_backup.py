@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from deploy import backup, host, operations_log
+from deploy import backup, host, operations_log, release_record, reset_database
 
 
 @pytest.mark.parametrize("valid_checksum", [True, False])
@@ -472,6 +472,93 @@ class Disk(NamedTuple):
     free: int
 
 
+@pytest.mark.parametrize(
+    ("same_disk", "local", "docker", "marker", "enough"),
+    [
+        (False, 149, 250, None, False),
+        (False, 150, 249, None, False),
+        (False, 150, 250, None, True),
+        (True, 349, 349, None, False),
+        (True, 350, 350, None, True),
+        (False, 150, 0, "held", True),
+        (True, 149, 149, "held", False),
+        (False, 150, 0, "stale", False),
+        (False, 150, 549, "proof", False),
+        (False, 150, 550, "proof", True),
+        (True, 649, 649, "proof", False),
+        (True, 650, 650, "proof", True),
+        (True, 799, 799, "pending", False),
+        (True, 800, 800, "pending", True),
+    ],
+)
+def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    same_disk: bool,
+    local: int,
+    docker: int,
+    marker: str | None,
+    enough: bool,
+) -> None:
+    recovery = tmp_path / "reset"
+    engine = tmp_path / "docker"
+    machine = reset_database.Host(
+        tmp_path / "unused", tmp_path, "", "", marker=tmp_path / "marker", state=recovery
+    )
+    monkeypatch.setattr(release_record, "admission_host", lambda config: machine)
+    if marker in ("proof", "pending"):
+        recovery.mkdir()
+        machine.frozen_backup.touch()
+        if marker == "proof":
+            (recovery / "frozen.dump").touch()
+    elif marker:
+        recovery.mkdir()
+        machine.marker.write_text(marker)
+        machine.session.write_text(
+            json.dumps(
+                {
+                    "marker": "held",
+                    "object": "postgres/x.dump",
+                    "release": "previous",
+                    "replaced": True,
+                }
+            )
+        )
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["check"]
+        if "info" in command:
+            assert marker != "held"
+            return subprocess.CompletedProcess(command, 0, stdout=f"{engine}\n")
+        assert "pg_database_size" in command[-1]
+        if "pyracast_before" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, stdout="150")
+        return subprocess.CompletedProcess(command, 0, stdout="100\n")
+
+    def usage(path: Path) -> Disk:
+        free = {recovery: local, engine: docker}[path]
+        return Disk(1000, 1000 - free, free)
+
+    monkeypatch.setattr(host, "RECOVERY_STATE", recovery)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    stat = Path.stat
+
+    def device(path: Path, **kwargs: Any) -> os.stat_result:
+        if path == engine and not same_disk:
+            return os.stat_result((0, 0, -1, 0, 0, 0, 0, 0, 0, 0))
+        return stat(path, **kwargs)
+
+    engine.mkdir()
+    monkeypatch.setattr(Path, "stat", device)
+    arguments = [str(tmp_path / "unused"), "--release-dir", str(tmp_path), "--check-room"]
+    if enough:
+        assert backup.main(arguments) == 0
+    else:
+        with pytest.raises(backup.CapacityError, match="free-space floor"):
+            backup.main(arguments)
+
+
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [0.0]
@@ -725,9 +812,9 @@ def test_a_pre_release_dump_whose_records_cannot_be_written_is_not_kept(
 ) -> None:
     write = backup.write_atomically
 
-    def dump(_release: Path, archive: Path) -> dict[str, int]:
+    def dump(_release: Path, archive: Path) -> tuple[dict[str, int], dict[str, int]]:
         archive.write_bytes(b"PGDMP")
-        return {"django_migrations": 40}
+        return {"django_migrations": 40}, {"django_migrations": 16384}
 
     def written(path: Path, content: str) -> None:
         if path.name == unwritable:
@@ -798,11 +885,19 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
     lines = script.decode().splitlines()
     assert lines[0] == "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;"
     assert lines[1] == "SELECT pg_export_snapshot() AS snapshot \\gset"
+    assert "pg_total_relation_size" not in script.decode()
+    assert "pyracast-sizes" not in script.decode()
     assert lines.index("\\setenv PYRACAST_SNAPSHOT :snapshot") < next(
         index for index, line in enumerate(lines) if line.startswith("\\! pg_dump ")
     )
-    assert "--exclude-table-data=public.method_forecasts_keptpast" in script.decode()
-    assert "WHEN c.relname = 'method_forecasts_keptpast' THEN '0'" in script.decode()
+    for table in (
+        "method_forecasts_keptpast",
+        "links_sourcereply",
+        "django_session",
+        "usersessions_usersession",
+    ):
+        assert f"--exclude-table-data=public.{table}" in script.decode()
+        assert f"'{table}'" in script.decode()
     assert '--snapshot="$PYRACAST_SNAPSHOT"' in script.decode()
     assert lines[-1] == "COMMIT;"
     assert capsys.readouterr().err == "pg_dump: warning: fixture\n"
@@ -1058,3 +1153,48 @@ def test_a_refused_command_line_is_not_reported_as_a_failed_backup(
         backup.run(["--kind", "weekly", str(tmp_path / "host.json")])
     assert stopped.value.code == 2
     assert reports == []
+
+
+@pytest.mark.parametrize(
+    ("shared", "databases", "expected"),
+    [(False, 1, ""), (False, 2, "frozen"), (True, 3, ""), (True, 4, "frozen")],
+)
+def test_copy_requires_room_beside_the_archive_and_restored_cluster(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shared: bool,
+    databases: int,
+    expected: str,
+) -> None:
+    data = tmp_path / "reset"
+    engine = tmp_path / "engine"
+    size = 10**9
+    free = databases * size + backup.RECOVERY_RESERVE + size
+    monkeypatch.setattr(host, "RECOVERY_STATE", data)
+    monkeypatch.setattr(
+        shutil,
+        "disk_usage",
+        lambda path: Disk(20 * size, 0, free if path == data or shared else 4 * size),
+    )
+    original = Path.stat
+
+    def device(path: Path, **kwargs: Any) -> os.stat_result:
+        if path == engine and not shared:
+            return os.stat_result((0, 0, -1, 0, 0, 0, 0, 0, 0, 0))
+        return original(path, **kwargs)
+
+    engine.mkdir()
+    monkeypatch.setattr(Path, "stat", device)
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "info" in command:
+            return subprocess.CompletedProcess(command, 0, stdout=str(engine))
+        if "pg_ls_dir" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, stdout="")
+        assert "pg_database_size" in command[-1]
+        return subprocess.CompletedProcess(command, 0, stdout=str(size))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert backup.main(["unused", "--allow-copy", "--check-room"]) == 0
+    assert capsys.readouterr().out.strip() == expected

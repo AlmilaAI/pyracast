@@ -100,6 +100,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/installer/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["installer_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/invitations/accept/": {
         parameters: {
             query?: never;
@@ -462,6 +478,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["tenants_invitations_resend_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/links/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_links_retrieve"];
+        put?: never;
+        post: operations["tenants_links_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/links/installer/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_links_installer_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1476,6 +1524,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/unreachable-addresses/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_unreachable_addresses_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/unreachable-addresses/{entry_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_unreachable_addresses_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1939,6 +2019,11 @@ export interface components {
             code: string;
             message: string;
         };
+        ConnectionsOutput: {
+            accounts: components["schemas"]["LinkAccountOutput"][];
+            plants: components["schemas"]["LinkPlantOutput"][];
+            hosts: string[];
+        };
         CopiedFigureInput: {
             /** Format: int64 */
             forecast_id: number;
@@ -1974,6 +2059,8 @@ export interface components {
          */
         DatedRowStateEnum: "current" | "planned" | "past";
         DayErrorCostOutput: {
+            support_loss?: components["schemas"]["SupportLossOutput"];
+            support_pending?: boolean;
             compared_basis: components["schemas"]["ProductionBasisEnum"];
             excluded_basis: components["schemas"]["ProductionBasisEnum"];
             /** Format: date */
@@ -1985,13 +2072,13 @@ export interface components {
             not_calculated_by_reason: {
                 [key: string]: number;
             };
-            compared_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_plan: components["schemas"]["ErrorCostPlanOutput"] | null;
             compared_forecast:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             compared_difference:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_plan:
-                components["schemas"]["ErrorCostPairOutput"] | null;
+                components["schemas"]["ErrorCostPlanOutput"] | null;
             compared_plan_imbalance_open: boolean;
             compared_forecast_imbalance_open: boolean;
             no_forecast_imbalance_open: boolean;
@@ -2088,6 +2175,12 @@ export interface components {
          * @enum {string}
          */
         DcPowerUnitEnum: "MWp" | "kWp";
+        /**
+         * @description * `works` - works
+         *     * `unlist` - unlist
+         * @enum {string}
+         */
+        DecisionEnum: "works" | "unlist";
         /**
          * @description * `method` - Forecast
          *     * `reconcile` - Plant preparation
@@ -2337,6 +2430,8 @@ export interface components {
             | "feed_token_in_url"
             | "proof_unavailable";
         ErrorCostOutput: {
+            support_loss?: components["schemas"]["SupportLossOutput"];
+            support_pending?: boolean;
             compared_basis: components["schemas"]["ProductionBasisEnum"];
             excluded_basis: components["schemas"]["ProductionBasisEnum"];
             tenant_id: number;
@@ -2357,12 +2452,13 @@ export interface components {
             display_units: components["schemas"]["DisplayUnitsOutput"];
             quarter_hour_unsupported: boolean;
             rates_missing_all: boolean;
+            kupst_plan?: components["schemas"]["KupstPlanEnum"];
             plan_mode: components["schemas"]["PlanModeEnum"];
             production_basis: components["schemas"]["ProductionBasisEnum"];
             compared_hours: number;
             compared_days: number;
             calculated_afterwards_days: number;
-            compared_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_plan: components["schemas"]["ErrorCostPlanOutput"] | null;
             compared_forecast:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             compared_difference:
@@ -2370,7 +2466,7 @@ export interface components {
             outage_hours: number;
             no_forecast_hours: number;
             no_forecast_plan:
-                components["schemas"]["ErrorCostPairOutput"] | null;
+                components["schemas"]["ErrorCostPlanOutput"] | null;
             not_calculated_hours: number;
             not_calculated_by_reason: {
                 [key: string]: number;
@@ -2379,6 +2475,7 @@ export interface components {
             compared_billing: components["schemas"]["BillingSegmentOutput"][];
             excluded_billing: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
+            support_billing?: components["schemas"]["BillingSegmentOutput"][];
             compared_plan_imbalance_open: boolean;
             compared_forecast_imbalance_open: boolean;
             no_forecast_imbalance_open: boolean;
@@ -2388,8 +2485,15 @@ export interface components {
             days: components["schemas"]["DayErrorCostOutput"][];
         };
         ErrorCostPairOutput: {
-            imbalance_tl: string;
-            kupst_tl: string;
+            imbalance_tl: string | null;
+            kupst_tl: string | null;
+        };
+        ErrorCostPlanOutput: {
+            imbalance_tl: string | null;
+            kupst_tl: string | null;
+            imbalance_hours: number;
+            kupst_hours: number;
+            kupst_lower_bound: boolean;
         };
         FaultSurchargeSegmentOutput: {
             threshold: number;
@@ -2809,6 +2913,15 @@ export interface components {
          * @enum {string}
          */
         FreshnessEnum: "fresh" | "stale" | "missing" | "archived";
+        GrantedPlantOutput: {
+            site: number;
+            plant: number;
+            name: string;
+            code: string;
+            station: string;
+            missing: boolean;
+            link: components["schemas"]["LinkOutput"];
+        };
         /**
          * @description * `transmission` - Transmission
          *     * `distribution` - Distribution
@@ -2828,6 +2941,9 @@ export interface components {
             required_meter_days: number;
         };
         HourErrorCostOutput: {
+            support_loss?: components["schemas"]["SupportLossOutput"];
+            /** Format: double */
+            final_plan_mwh?: number | null;
             /** Format: date-time */
             start: string;
             /** Format: date-time */
@@ -2888,6 +3004,14 @@ export interface components {
             | "missing_plan"
             | "price_out_of_range"
             | "missing_price";
+        HourlyOfferOutput: {
+            upload: boolean;
+            grid_unknown: boolean;
+            /** Format: double */
+            minimum: number;
+            levels: number[];
+            lots: number[][];
+        };
         ImportAnswersInput: {
             review_version: number;
             column?: string;
@@ -3176,6 +3300,37 @@ export interface components {
             confirm_large_update?: boolean;
             expected_revision: number;
         };
+        InstallerInput: {
+            token: string;
+            revision?: number;
+            host?: string;
+            /** Format: date */
+            deadline?: string;
+        };
+        InstallerOutput: {
+            firm: string;
+            /** Format: date-time */
+            expires: string;
+            revision: number;
+            phase: components["schemas"]["InstallerOutputPhaseEnum"];
+            site?: string;
+            username?: string;
+            code?: string;
+            failure?: string;
+            host?: string;
+            hosts?: string[];
+        };
+        /**
+         * @description * `guide` - guide
+         *     * `repair` - repair
+         *     * `checking` - checking
+         *     * `silent` - silent
+         *     * `inspected` - inspected
+         *     * `done` - done
+         * @enum {string}
+         */
+        InstallerOutputPhaseEnum:
+            "guide" | "repair" | "checking" | "silent" | "inspected" | "done";
         InvitationAcceptanceOutput: {
             tenant_id: number;
             role: components["schemas"]["WorkspaceRoleEnum"];
@@ -3282,6 +3437,12 @@ export interface components {
             readonly scheme_ends_on: string | null;
         };
         /**
+         * @description * `first` - first
+         *     * `last` - last
+         * @enum {string}
+         */
+        KupstPlanEnum: "first" | "last";
+        /**
          * @description * `en` - English
          *     * `tr` - Türkçe
          * @enum {string}
@@ -3321,6 +3482,92 @@ export interface components {
          * @enum {string}
          */
         LimitKindEnum: "export_limit" | "inverter_capacity";
+        LinkAccountOutput: {
+            list_expired?: boolean;
+            installer_delivery?: string;
+            /** Format: date-time */
+            installer_until?: string;
+            installer_site?: number | null;
+            id: number;
+            username?: string;
+            code?: string;
+            phase: components["schemas"]["LinkAccountOutputPhaseEnum"];
+            revision: number;
+            step: number;
+            /** Format: date */
+            deadline: string | null;
+            failure: string;
+            owned: boolean;
+            host?: string;
+            /** Format: date-time */
+            next_attempt: string | null;
+            plants: components["schemas"]["GrantedPlantOutput"][];
+            stations: components["schemas"]["StationOutput"][];
+        };
+        /**
+         * @description * `guide` - guide
+         *     * `checking` - checking
+         *     * `choose` - choose
+         *     * `active` - active
+         *     * `reconnect` - reconnect
+         * @enum {string}
+         */
+        LinkAccountOutputPhaseEnum:
+            "guide" | "checking" | "choose" | "active" | "reconnect";
+        LinkAction: {
+            /** Format: int64 */
+            account?: number;
+            action: components["schemas"]["LinkActionActionEnum"];
+            revision?: number;
+            station?: string;
+            choices?: components["schemas"]["MatchedStation"][];
+            step?: number;
+            /** Format: date */
+            deadline?: string;
+            host?: string;
+        };
+        /**
+         * @description * `start` - start
+         *     * `guide` - guide
+         *     * `check` - check
+         *     * `choose` - choose
+         *     * `extend` - extend
+         *     * `retry` - retry
+         *     * `replace` - replace
+         *     * `remove` - remove
+         *     * `unlink` - unlink
+         *     * `cancel` - cancel
+         * @enum {string}
+         */
+        LinkActionActionEnum:
+            | "start"
+            | "guide"
+            | "check"
+            | "choose"
+            | "extend"
+            | "retry"
+            | "replace"
+            | "remove"
+            | "unlink"
+            | "cancel";
+        LinkChanged: {
+            id: number;
+        };
+        LinkOutput: {
+            account: number;
+            state: components["schemas"]["PlantLinkStateEnum"];
+            /** Format: date-time */
+            last: string | null;
+            /** Format: date */
+            deadline: string | null;
+        };
+        LinkPlantOutput: {
+            id: number;
+            name: string;
+            /** Format: double */
+            capacity_kwp: number;
+            restricted: boolean;
+        };
         ListedPriceStopsOutput: {
             automatic: boolean;
             /** Format: double */
@@ -3412,6 +3659,11 @@ export interface components {
         MarketCodeOutput: {
             code: string;
             registered_name: string;
+        };
+        MatchedStation: {
+            code: string;
+            /** Format: int64 */
+            plant: number;
         };
         /**
          * @description * `net_export` - Energy delivered to the grid
@@ -4057,6 +4309,7 @@ export interface components {
         /**
          * @description * `forecast_not_available` - Forecast Not Available
          *     * `invalid_forecast_data` - Invalid Forecast Data
+         *     * `missing_price` - Missing Price
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
          *     * `forecast_update_failed` - Forecast Update Failed
@@ -4067,6 +4320,7 @@ export interface components {
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "invalid_forecast_data"
+            | "missing_price"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
             | "forecast_update_failed"
@@ -4097,6 +4351,11 @@ export interface components {
             outage: boolean;
             /** @description Low prices are the only recorded outage of the hour. */
             price_stop?: boolean;
+            /**
+             * Format: double
+             * @description Final PTF below the offer minimum in TL/MWh.
+             */
+            rejected_price?: number;
             /** @description The final day-ahead price that the plant is paid was zero or less. */
             zero_price?: boolean;
             curtailed: boolean;
@@ -4346,6 +4605,7 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            offer?: components["schemas"]["HourlyOfferOutput"];
             /** @default false */
             kgup_eligible?: boolean;
             /** Format: double */
@@ -4439,6 +4699,17 @@ export interface components {
             quality_flags?: string[];
             configuration?: components["schemas"]["PlantResultConfigurationOutput"];
         };
+        /**
+         * @description * `lost` - lost
+         *     * `denied` - denied
+         *     * `silent` - silent
+         *     * `delayed` - delayed
+         *     * `waiting` - waiting
+         *     * `latest` - latest
+         * @enum {string}
+         */
+        PlantLinkStateEnum:
+            "lost" | "denied" | "silent" | "delayed" | "waiting" | "latest";
         PlantOutput: {
             readonly id: number;
             readonly name: string;
@@ -5165,6 +5436,14 @@ export interface components {
                 | null;
             /** Format: date */
             scheme_ends_on?: string | null;
+            /** Format: double */
+            support_price?: number | null;
+            support_price_unit?:
+                | (
+                      | components["schemas"]["SupportPriceUnitEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: date */
             purchase_start?: string | null;
             grid_level?:
@@ -5199,6 +5478,14 @@ export interface components {
                 | null;
             /** Format: date */
             scheme_ends_on: string | null;
+            /** Format: double */
+            support_price: number | null;
+            support_price_unit:
+                | (
+                      | components["schemas"]["SupportPriceUnitEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: date */
             purchase_start: string | null;
             grid_level:
@@ -5354,6 +5641,7 @@ export interface components {
             recipients: string[] | null;
             recipient_roles:
                 components["schemas"]["AddressRoleOutput"][] | null;
+            returned: components["schemas"]["ReturnedAddressOutput"][] | null;
         };
         ReminderInput: {
             enabled: boolean;
@@ -5564,6 +5852,18 @@ export interface components {
             figure_stamp: string | null;
             trial: components["schemas"]["ReturnHourTrialOutput"] | null;
         };
+        /**
+         * @description * `gone` - No such mailbox
+         *     * `refused` - The server refused our email
+         *     * `full` - The mailbox is full or slow
+         * @enum {string}
+         */
+        ReturnKindEnum: "gone" | "refused" | "full";
+        ReturnedAddressOutput: {
+            /** Format: email */
+            address: string;
+            kind: components["schemas"]["ReturnKindEnum"];
+        };
         RevertIntervalOutput: {
             /** Format: date-time */
             starts_at: string;
@@ -5726,6 +6026,21 @@ export interface components {
             readonly is_platform_account: boolean;
             readonly language_preference: string | null;
         };
+        ShareInput: {
+            /** Format: int64 */
+            account: number;
+            revision: number;
+            /** Format: int64 */
+            site?: number;
+            withdraw?: boolean;
+            /** Format: email */
+            email?: string;
+        };
+        ShareOutput: {
+            url?: string;
+            /** Format: date-time */
+            expires?: string;
+        };
         ShownAddressOutput: {
             choice: number;
             address: string;
@@ -5751,6 +6066,14 @@ export interface components {
          */
         SiteEquipmentChoiceEnum:
             "none" | "storage" | "other_generation" | "both";
+        SiteLinkOutput: {
+            account: number;
+            state: components["schemas"]["PlantLinkStateEnum"];
+            /** Format: date-time */
+            last: string | null;
+            /** Format: date */
+            deadline: string | null;
+        };
         SiteOutput: {
             readonly id: number;
             readonly name: string;
@@ -5790,6 +6113,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            link?: components["schemas"]["SiteLinkOutput"] | null;
             readonly reminder:
                 components["schemas"]["ReminderSummaryOutput"] | null;
             readonly open_question:
@@ -5949,6 +6273,20 @@ export interface components {
             /** Format: double */
             inverter_capacity_mw?: number | null;
         };
+        StationLocation: {
+            /** Format: double */
+            latitude: number | null;
+            /** Format: double */
+            longitude: number | null;
+        };
+        StationOutput: {
+            location?: components["schemas"]["StationLocation"];
+            name: string;
+            /** Format: double */
+            capacity_kwp: number | null;
+            code: string;
+            proposal: number | null;
+        };
         StillOpenInput: {
             expected_revision: number;
             /** @default false */
@@ -6029,6 +6367,31 @@ export interface components {
         SupportEditingInput: {
             editing: boolean;
         };
+        SupportLossOutput: {
+            total_tl: string | null;
+            priced_hours: number;
+            plan_tl: string | null;
+            forecast_tl: string | null;
+            difference_tl: string | null;
+            hours: number;
+            plan_only_hours: number;
+            plan_only_tl: string | null;
+            /** Format: double */
+            plan_mwh: number | null;
+            /** Format: double */
+            candidate_mwh: number | null;
+            lower_bound: boolean;
+            provisional: boolean;
+            not_calculated_by_reason: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * @description * `us_cent_kwh` - US cents/kWh
+         *     * `tl_mwh` - TL/MWh
+         * @enum {string}
+         */
+        SupportPriceUnitEnum: "us_cent_kwh" | "tl_mwh";
         TenantInput: {
             name: string;
         };
@@ -6036,6 +6399,7 @@ export interface components {
             readonly id: number;
             readonly name: string;
             readonly role: components["schemas"]["WorkspaceRoleEnum"];
+            plant_links?: boolean;
             readonly pending_review_count: number | null;
             readonly unread_outcome_count: number;
             /** Format: date-time */
@@ -6105,6 +6469,40 @@ export interface components {
          * @enum {string}
          */
         UnitEnum: "MWh" | "kWh";
+        UnreachableAddressesOutput: {
+            addresses: components["schemas"]["UnreachableCardOutput"][];
+        };
+        UnreachableCardOutput: {
+            id: number;
+            kind: components["schemas"]["UnreachableCardOutputKindEnum"];
+            address: string;
+            came_back: string[];
+            state: components["schemas"]["UnreachableStateEnum"];
+            /** Format: date */
+            returned_on: string;
+            user_id: number | null;
+            changed_to: string;
+            mailed: boolean;
+            only_reader_of: string[];
+        };
+        /**
+         * @description * `member` - member
+         *     * `typed` - typed
+         *     * `domain` - domain
+         * @enum {string}
+         */
+        UnreachableCardOutputKindEnum: "member" | "typed" | "domain";
+        UnreachableDecisionInput: {
+            decision: components["schemas"]["DecisionEnum"];
+        };
+        /**
+         * @description * `told` - Told
+         *     * `paused` - Paused
+         *     * `domain` - Whole domain
+         *     * `refused` - Refused
+         * @enum {string}
+         */
+        UnreachableStateEnum: "told" | "paused" | "domain" | "refused";
         UserOutput: {
             name: string;
         };
@@ -6517,6 +6915,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForecastStopPreview"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    installer_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallerInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallerOutput"];
                 };
             };
             /** @description The request input was refused. */
@@ -8276,6 +8742,223 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_links_retrieve: {
+        parameters: {
+            query?: {
+                account?: number;
+            };
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionsOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_links_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkAction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkChanged"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_links_installer_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10306,6 +10989,8 @@ export interface operations {
                 date: string;
                 expected_stamp?: string;
                 forecast_id?: number;
+                /** @description Expected minimum in TL/MWh for a day-ahead offer upload. */
+                offer?: string;
                 /**
                  * @description * `15` - 15
                  *     * `60` - 60
@@ -13970,6 +14655,133 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_unreachable_addresses_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreachableAddressesOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_unreachable_addresses_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnreachableDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,43 +1,30 @@
 # Error cost
 
-Estimating monthly imbalance and KÜPST financial error cost for Turkish licensed solar plants
-against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
+Monthly [estimates](../MARKET.md#what-an-error-costs) for licensed Istanbul-zone plants without storage.
 
 ## Where
 
-- `src/pyracast/plants/error_cost_month.py` — `plant_month_error_cost` calculation.
-- `src/pyracast/plants/error_cost_workbook.py` — downloadable Excel error-cost workbook.
-- `tests/fixtures/settlement_cases.json` — hours priced from the law, without our code. The server
-  (`tests/test_settlement_cases.py`) and the public calculators
-  (`web/tests/settlement-cases.spec.ts`) must both match every one; add new cases there.
+- `src/pyracast/plants/error_cost_month.py` — `plant_month_error_cost` reads [Comparison](forecast-and-comparison.md), [last plans](epias-collection.md), prices, direction and dated rates in one snapshot per request.
+- `src/pyracast/plants/error_cost_workbook.py` — Excel.
+- `src/pyracast/plants/support_loss.py` — eligibility, coverage and the first observed national cut (`FIRST_CUT`).
+- `src/pyracast/market_rules/support_prices.py` — hourly support price. `src/pyracast/market_rules/dollar_rates.py` tracks daily rates.
 
 ## How it works
 
-1. For licensed plants in `Europe/Istanbul` without storage on record, `plant_month_error_cost`
-   combines [Comparison](forecast-and-comparison.md) figures, stored PTF, SMF, system direction
-   and the market rules in force on each Istanbul day, using first KGÜP as sales.
-2. Each daylight hour counts once, comparing forecast and plan on the same priced hours (when
-   only the forecast is missing or renewing, plan cost still shows separately).
-3. Signed costs and `forecast - plan` deltas sum at full precision, rounding half-up to whole
-   TL on screen and to kuruş in the default API response and workbook. All figures are
-   estimates.
+1. **Imbalance** uses first KGÜP as sales.
+2. **KÜPST** uses first KGÜP until last KGÜP prices every compared day. With three or more compared days exempt the newest two. Zero TL counts. Without comparisons require a priced plan-only hour. Screen, Excel and API share this monthly choice (`kupst_plan`).
+3. **Lost support** always uses last KGÜP. Compare the same 15:30 forecast as if filed and unchanged. Before observed cuts, mark affected days since enactment unpriced. Missing last plan never proves nonfiling. Hide unknown and other schemes. Without a price, show potential excess separately. Wait for missing exchange rates.
+4. Never combine lines. Pair each on common priced daylight hours, separating plan-only hours during forecast gaps or renewal. Support totals cover every priced hour, including forecast gaps. Compare only matched hours and keep their plan subtotal separate. Retrospective counts cover compared days only.
+5. Recompute on settlement. Sum signed costs and forecast minus plan before rounding half-up to whole TL on screen and kuruş in API and Excel.
 
 ## Must hold
 
-- Resolve offer limits by Istanbul delivery day, even on D−1. Absent or ended SMF limits inherit that day's PTF ceiling and source. Preserve raw revisions. Check out-of-range prices and the balanced exception in [MARKET.md](../MARKET.md#what-an-error-costs).
-- Amounts the official texts leave open (`imbalance_open`, [rule](../MARKET.md)) are priced and marked on the hour and on each total holding one. Totals include only common priced hours and stay absent without any.
+- Match UTC start and meter basis. Stored plans survive disconnection while meter codes match. Require all units together. Check combined size before tolerance. An implausible hour excludes the final day. Under common rates pooled plan charges are lower bounds. Omit KÜPST difference and both support comparisons.
+- Resolve limits on delivery day even on D−1. Missing or ended SMF limits inherit PTF ceiling and source. Preserve raw revisions. Mark open imbalance amounts through totals.
+- Support prices are private entries in Licence and sales or console. Convert cents at delivery-day buying rate or last bulletin within ten days. Retry unread ended days. Missing bulletin numbers count as unread for a week. `dollar_rate_unread` alarms after one day.
+- Exclude curtailed readings and grid overlaps because instructed energy is unknown. Keep technical limits. Injection omits separate offtake and reserves. Manual readings remain provisional. Seller spans bridge unpriced gaps within a segment.
+- Standalone 2027 requires no official schedules on any basis and explicit nonpublication on every metered day. Last plans still price support independently.
 
-- **Unpriced hours and settlement guard:** missing output, first plan, price, direction or rate
-  leaves the hour unpriced; only priced hours determine the output basis, and missing readings
-  reduce coverage. Quarter-hour settlement stops both sums.
-- The estimate covers priced compared hours only. `cost_basis` and `billed_for` scope
-  production and dated sellers independently for those hours and for priced plan-only
-  hours. Manual readings count as provisional. The overall `production_basis` still
-  covers both groups. A billing span runs from the first to the last priced date
-  within a seller segment. Gaps reduce coverage without splitting that span.
-  Retrospective counts include only days with compared hours.
-- **Outage vs curtailment pricing:** a curtailed reading or any overlap with a `grid` record
-  prevents pricing both references because instructed MWh are unknown. Technical export limits
-  (fault or maintenance) still compare and price.
-- **Standalone 2027 scoring (`unpublished_2027`):** requires zero official schedule hours on
-  any basis and explicit EPİAŞ nonpublication evidence for every metered day.
+## Check
+
+`tests/test_error_cost.py` covers corrections, isolation and exports. Only `tests/fixtures/settlement_cases.json` binds both server and public calculators. `tests/fixtures/support_loss_cases.json` checks support independently.

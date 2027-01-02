@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -30,6 +30,7 @@ from pyracast.platform_admin.firm_mail import plant_mails
 from pyracast.platform_admin.recipient_limit import newly_paused
 from pyracast.regions.customer_order import mailed_regions
 from tests.support.domain import NOW, make_system
+from tests.support.forecast_mail_stop import STOP, confirmed_post, stop_token
 from tests.support.notification_groups import member, second_workspace
 from tests.support.notification_transmission import replying, transmit_forecast
 from tests.support.notifications import queue_forecast_slot, save_forecast_schedule
@@ -39,7 +40,6 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 
 ADDRESS = "recipient@example.com"
 OTHER = "other@example.net"
-STOP = "/api/forecast-email/stop/"
 
 
 def forecast(delivery: NotificationDelivery) -> EmailMultiAlternatives:
@@ -48,18 +48,6 @@ def forecast(delivery: NotificationDelivery) -> EmailMultiAlternatives:
     (message,) = sent
     assert isinstance(message, EmailMultiAlternatives)
     return message
-
-
-def stop_token(message: EmailMultiAlternatives) -> str:
-    url = next(line.split()[-1] for line in message.body.splitlines() if "#token=" in line)
-    return parse_qs(urlsplit(url).fragment)["token"][0]
-
-
-def confirmed_post(client: Client, url: str, data: dict[str, str]) -> int:
-    csrf = client.get("/api/session/").json()["csrf_token"]
-    return client.post(
-        url, data, content_type="application/json", HTTP_X_CSRFTOKEN=csrf
-    ).status_code
 
 
 @override_settings(PYRACAST_SMTP_DKIM_LIST_HEADERS=True)

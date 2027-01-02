@@ -13,6 +13,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.domain import NOW, System
+from tests.support.immutable_rows import replace_rows
 from tests.support.production_changes import edit, write
 
 # Deleted by name in `pyracast.trash`.
@@ -30,6 +31,13 @@ PURGED = frozenset(
         "incidents.PlantIncident",
         "incidents.PriceStopSetting",
         "incidents.StopDecision",
+        "links.Device",
+        "links.DeviceDay",
+        "links.LinkedHour",
+        "links.SourceAccount",
+        "links.SourceGrant",
+        "links.SourceInvite",
+        "links.SourceReply",
         "metering.EpiasCollectionJob",
         "metering.MeterSubscription",
         "metering.PlantCodeProposal",
@@ -57,6 +65,7 @@ PURGED = frozenset(
         "method_forecasts.RetrospectiveUnit",
         "method_forecasts.SettledTermsMonth",
         "notifications.DeliveryRecipient",
+        "notifications.MailReturn",
         "notifications.NotificationDelivery",
         "notifications.ReminderMemberRole",
         "notifications.ReminderRecipient",
@@ -137,8 +146,9 @@ def sibling_plant(system: System) -> Plant:
         Values(2, 2, (NOW - timedelta(days=100)).date(), mounting_type="fixed"),
     )
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=NOW - timedelta(days=100)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        created_at=NOW - timedelta(days=100),
     )
     return Plant.objects.get(pk=plant.pk)
 

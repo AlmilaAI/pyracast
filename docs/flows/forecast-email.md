@@ -1,6 +1,7 @@
 # Forecast email
 
-See [at-most-once delivery](../ARCHITECTURE.md#background-work).
+See [at-most-once delivery](../ARCHITECTURE.md#background-work),
+[returns](returned-email.md).
 
 ## Where
 
@@ -26,7 +27,8 @@ See [at-most-once delivery](../ARCHITECTURE.md#background-work).
 ## How it works
 
 1. **Daily email:** waits briefly for unfinished morning forecasts, sends the newest forecast
-   started by send time (or flags a saved one; omits attachment without figures), skips
+   started by send time (or flags a saved one; omits attachment without figures), names a
+   late one's forecast time, says "in preparation" only while the morning round works, skips
    [provisional](forecast-and-comparison.md) tomorrows until settled before cutoff, and names
    trial end dates or continuations ([company-offers.md](company-offers.md)).
 2. **Updates (`update_assessment.py`, `update_delivery.py`):** compare tomorrow (and remaining

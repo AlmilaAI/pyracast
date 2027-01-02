@@ -148,12 +148,27 @@ function DeliveryHistory({
                                         group="NotificationDeliveryStatus"
                                         value={row.status}
                                     />
+                                    {!!row.returned?.length && (
+                                        <>
+                                            <span aria-hidden="true"> · </span>
+                                            <span>
+                                                {t("notReached", {
+                                                    count: row.returned.length,
+                                                })}
+                                            </span>
+                                        </>
+                                    )}
                                 </summary>
                                 <div>
                                     <DeliveryRecipients
                                         delivery={row}
                                         addresses={addresses}
                                     />
+                                    {row.returned?.map(({ address, kind }) => (
+                                        <p key={address} className="fine">
+                                            {t(`returns.${kind}`, { address })}
+                                        </p>
+                                    ))}
                                 </div>
                             </details>
                             {row.forecast_status &&

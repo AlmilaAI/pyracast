@@ -6,6 +6,7 @@ from allauth.account.internal.stagekit import LOGIN_SESSION_KEY
 from allauth.account.models import EmailAddress
 from django.db.models import F
 from django.http import HttpRequest
+from django.utils import timezone
 
 from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.processes import (
@@ -18,6 +19,7 @@ from pyracast.notifications.email_replacement import (
     replace_confirmed_email,
 )
 from pyracast.notifications.recipients import recipient_key
+from pyracast.notifications.unreachable import administrator_moved
 
 
 def _authorize_own_email_change(request: HttpRequest, account_id: int | None) -> bool:
@@ -84,4 +86,5 @@ def _finish_email_verification(
             region_ids,
             included_old_primary=was_active and recipient_key(old_login) == old_key,
         )
+        administrator_moved(primary.user, old_key, timezone.now())
     return confirmed

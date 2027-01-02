@@ -85,6 +85,7 @@ from tests.support.forecast_replay import (
     use_reserve,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_email import (
     METHOD,
@@ -1525,9 +1526,9 @@ def test_failed_refused_and_exhausted_updates_send_immediately_with_honest_note(
     assert isinstance(message, EmailMultiAlternatives)
     # Same-day timestamp (MORNING is 05:40 UTC = 08:40 Europe/Istanbul on TODAY) -> "08:40"
     expected_note = (
-        "Could not update. Showing the forecast as of 08:40."
+        "Showing the forecast as of 08:40; the update was not completed."
         if language == "en"
-        else "G\u00fcncellenemedi. 08:40 itibar\u0131yla tahmin g\u00f6steriliyor."
+        else "08:40 tahmini g\u00f6steriliyor; g\u00fcncelleme tamamlanamad\u0131."
     )
     assert expected_note in str(message.body)
     ((html, _),) = message.alternatives
@@ -1622,8 +1623,10 @@ def test_failing_update_status_reader_still_sends_figures_workbook_and_failed_no
     assert message.attachments
     assert "140.00 MWh" in str(message.body)
     assert "110.00 MWh" in str(message.body)
-    assert "Could not update. Showing the forecast as of 08:40." in str(message.body)
-    assert "Could not update. Showing the forecast as of 9 Nov, 08:40." in str(message.body)
+    assert "Showing the forecast as of 08:40; the update was not completed." in str(message.body)
+    assert "Showing the forecast as of 9 Nov, 08:40; the update was not completed." in str(
+        message.body
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2061,7 +2064,9 @@ def test_suspended_plant_and_other_year_timestamp_format_in_failed_note(
     assert day_tomorrow["update_status"] == "failed"
     assert day_tomorrow["update_as_of"] == prev_year_slot.isoformat()
     rendered = render_message(delivery, prepared.context, prepared_at=SLOT, stale=True)
-    assert "Could not update. Showing the forecast as of 31 Dec 2025, 09:00." in str(rendered.body)
+    assert "Showing the forecast as of 31 Dec 2025, 09:00; the update was not completed." in str(
+        rendered.body
+    )
 
 
 def test_competing_duplicate_workers_send_at_most_once_with_committed_version(
@@ -2116,7 +2121,9 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     berlin = ZoneInfo(tz_name)
     Region.objects.filter(pk=system.region.pk).update(timezone=tz_name)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(timezone=tz_name)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id), timezone=tz_name
+    )
     system.region.refresh_from_db()
     plant.refresh_from_db()
     enrol_capacity(
@@ -2690,10 +2697,13 @@ def test_update_status_line_without_timestamp_and_preview_update_warning(
     )
     with translation.override("en"):
         assert (
-            update_status_line(day, timezone="Europe/Istanbul", today=TODAY) == "Could not update."
+            update_status_line(day, timezone="Europe/Istanbul", today=TODAY)
+            == "The update was not completed."
         )
     with translation.override("tr"):
-        assert update_status_line(day, timezone="Europe/Istanbul", today=TODAY) == "Güncellenemedi."
+        assert update_status_line(day, timezone="Europe/Istanbul", today=TODAY) == (
+            "Güncelleme tamamlanamad\u0131."
+        )
 
     # preview_forecast_email prints the pending update warning when only forecast update is pending.
     system, plant, _, facts = method_email
@@ -2785,7 +2795,7 @@ def test_recoverable_postgresql_update_read_errors_preserve_figures_and_contract
     assert msg_a.attachments
     assert "140.00 MWh" in str(msg_a.body)
     assert "110.00 MWh" in str(msg_a.body)
-    assert "Could not update. Showing the forecast as of 08:40." in str(msg_a.body)
+    assert "Showing the forecast as of 08:40; the update was not completed." in str(msg_a.body)
 
     # (b) Recoverable PostgreSQL error on readiness-only published_days lookup (dirty plant)
     # skips only the update wait and still mails figures and workbook, not the plain notice.

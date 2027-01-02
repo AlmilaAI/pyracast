@@ -9,6 +9,7 @@ from functools import cached_property, partial, reduce
 from operator import or_
 from typing import Any, Literal
 
+from django.conf import settings
 from django.db import connection
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
@@ -40,7 +41,10 @@ from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, 
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
+from pyracast.links.accounts import active_grants
+from pyracast.links.models import SourceAccount
 from pyracast.mail.errors import SENDER_FAILURES
+from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD, UNREAD_FOR
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.directory_models import DirectoryConflict
@@ -62,6 +66,7 @@ from pyracast.metering.models import (
     OfficialAttempt,
     OfficialIncident,
 )
+from pyracast.metering.official_publication_models import FINAL_CONTRACT
 from pyracast.metering.official_schedule_status import ScheduleSteps
 from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.status import (
@@ -190,6 +195,7 @@ type Scope = Literal[
     "market_acquisitions",
     "market_account",
     "market_prices",
+    "dollar_rates",
     "official_schedules",
 ]
 
@@ -280,6 +286,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     ),
     "market_account": MarketAccount.objects.all,
     "market_prices": watched_price_feeds,
+    "dollar_rates": ServiceCursor.objects.all,
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
     ),
@@ -698,9 +705,27 @@ CHECKS: tuple[Check, ...] = (
         lambda w: missing_price_condition(w.now, watched_since=w.cutoff),
     ),
     Check(
+        DOLLAR_RATE_UNREAD,
+        "dollar_rates",
+        lambda w: Q(scope=DOLLAR_RATE_UNREAD, updated_at__lte=w.now - UNREAD_FOR),
+    ),
+    Check(
         "official_schedule_incidents",
         "official_schedules",
-        lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
+        lambda _: (
+            Q(status="open")
+            & (Q(resource__isnull=True) | Q(resource__state="active"))
+            & ~Q(resource__contract_version=FINAL_CONTRACT)
+        ),
+        customers_only=True,
+        told=Told.BOTH_ENDS,
+    ),
+    Check(
+        "final_plan_incidents",
+        "official_schedules",
+        lambda _: Q(
+            status="open", resource__state="active", resource__contract_version=FINAL_CONTRACT
+        ),
         customers_only=True,
         told=Told.BOTH_ENDS,
     ),
@@ -945,6 +970,7 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
         "market_acquisitions",
         "market_account",
         "market_prices",
+        "dollar_rates",
     )
 )
 
@@ -1140,6 +1166,43 @@ def read_broker() -> BrokerState:
         return BrokerState(False)
 
 
+def link_issues(now: datetime) -> tuple[int, ...]:
+    if not settings.PYRACAST_PLANT_LINKS:
+        return ()
+    grants = (
+        active_grants()
+        .filter(account__due_at__isnull=False)
+        .values_list(
+            "account_id",
+            "account__status",
+            "account__last_success",
+            "account__pace",
+            "granted_at",
+            "refusal",
+            "account__refusal",
+        )
+    )
+    setups = SourceAccount.objects.filter(
+        workspace__isnull=False, phase="checking", status="blocked"
+    ).values_list("pk", flat=True)
+    return tuple(
+        sorted(
+            set(setups)
+            | {
+                pk
+                for pk, status, last, pace, granted, refusal, reason in grants
+                if (
+                    status == "blocked"
+                    or (last or granted) < now - timedelta(days=1)
+                    or refusal not in {"", "pending"}
+                    or reason == "candidate_refused"
+                    or any(state.get("waiting") for state in pace.values())
+                )
+            }
+        )
+    )
+
+
 @dataclass(frozen=True)
 class HealthReport:
     checked_at: datetime
@@ -1153,6 +1216,7 @@ class HealthReport:
     silent_counts: Mapping[str, int] = field(default_factory=dict)
     # The part of the last hour's database time that one statement took, when it was too much.
     heavy_statement: float | None = None
+    link_issues: tuple[int, ...] = ()
     # When that database timing sample was recorded, shown in Operations diagnostics.
     heavy_statement_taken_at: datetime | None = None
     # When each fault that still stands was first seen.
@@ -1274,6 +1338,7 @@ def delivery_health(
         broker=broker,
         restore_hold=window.restore_hold,
         heavy_statement=heavy_statement,
+        link_issues=link_issues(now),
         heavy_statement_taken_at=heavy_taken_at,
         since=standing_since(),
         closed_weather_refusals=closed_weather_refusals,

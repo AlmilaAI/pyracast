@@ -108,7 +108,7 @@
     "privacy": {
         "title": "Privacy notice",
         "intro": "What personal data we hold, why and for how long, which providers receive them and how to exercise your rights. This page is our notice under Turkish Law 6698 (KVKK) Art. 10.",
-        "updated": "2026-12-30",
+        "updated": "2027-01-02",
         "summaryTitle": "In short",
         "summary": [
             "We act as data controller for account security, plant comparison requests, offers, billing and support, and as data processor for members, files and recipient lists in your workspace.",
@@ -153,9 +153,9 @@
                         ],
                         [
                             "Workspace and plant",
-                            "Member roles, invitations, plant details, coordinates, market code, production files, outages, notes",
+                            "Member roles, invitations, plant details, coordinates, market code, production files, connected device readings, outages, notes",
                             "Your company sets the legal basis and informs you; we process on its behalf.",
-                            "While the plant is active. Deleted plants 30 days. Uploaded file contents are deleted once import finishes or expires (1-30 days). Closed invitations 90 days."
+                            "While the plant is active. Deleted plants 30 days. Raw records from connected devices 35 days. Uploaded file contents are deleted once import finishes or expires (1-30 days). Closed invitations 90 days."
                         ],
                         [
                             "Forecast emails",
@@ -174,12 +174,6 @@
                             "IP address, browser details, device sessions, rate-limit cache, keyed email hash",
                             "Legitimate interest in safe operation and legal obligation (KVKK Art. 5(2)(ç), (f) · GDPR Art. 6(1)(f))",
                             "Cache 24 hours, system logs 30 days, security logs 1 year."
-                        ],
-                        [
-                            "Home page sky and sun path",
-                            "Country, region, approximate city, coordinates and time zone derived by Cloudflare from the IP address",
-                            "Legitimate interest in showing the sky and sun path for your area on the home page (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f)). You can change the city on the page.",
-                            "Not stored by Pyracast; used only while the page is open. We do not use it for profiling or tracking."
                         ],
                         [
                             "Offers and billing",
@@ -246,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Traffic routing, security, approximate location for the home page and default language",
-                            "Web traffic, IP address, request headers; IP-derived country, region, approximate city, coordinates and time zone",
+                            "Traffic routing, security and language on the first visit",
+                            "Web traffic, IP address, request headers; IP-derived country",
                             "United States and other countries"
                         ],
                         [
@@ -292,14 +286,9 @@
                         ],
                         ["Language choice", "pyracast_language", "365 days"],
                         [
-                            "Plant selected on the home page",
-                            "pyracast.chosenPlant",
+                            "Plant selected on the site",
+                            "pyracast.chosenPlant, pyracast.chosenPlantName",
                             "Until the selection is used or the tab closes"
-                        ],
-                        [
-                            "Show the sunrise animation once",
-                            "sunrise",
-                            "Until the tab closes"
                         ],
                         [
                             "Sign-in return, invitations and one-time notices",

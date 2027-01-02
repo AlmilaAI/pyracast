@@ -72,6 +72,7 @@ from pyracast.notifications.reminder_notice import due_line, forecast_mail
 from pyracast.notifications.reminder_slot import (
     carries_until,
     days_to_carry,
+    in_preparation,
     later_mail_by,
     method_waiting,
     published_days,
@@ -97,7 +98,7 @@ from pyracast.notifications.report_data import (
     serialize_open_loss_prompt,
 )
 from pyracast.notifications.report_notes import last_mail_text
-from pyracast.notifications.send_window import may_wait, next_check, overdue
+from pyracast.notifications.send_window import is_late, may_wait, next_check, overdue
 from pyracast.outreach.last_mail import LastMailLine, LastMailState, last_mail_line
 from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.display_units import DisplayUnits
@@ -463,14 +464,20 @@ class ContradictionRead:
 
 
 @dataclass(frozen=True, slots=True)
+class MissingForecast:
+    reason: Mapping[str, str] = field(default_factory=dict)
+    in_preparation: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class ProductionDays:
     """Read before the delivery's locks; the plant state belongs to the issue in `latest_usable`.
     Without `outages_read` the email keeps the outages its forecast was issued with, and says so."""
 
     latest_usable: Mapping[IssueKey, str | None]
     record: ProductionRecord = UNREAD
-    # None until it is read; empty where there is no reason to give.
-    missing_forecast: Mapping[str, str] | None = None
+    # None until it is read.
+    missing_forecast: MissingForecast | None = None
     assumed_state: AssumedState | None = None
     outages_read: bool = True
     # Why an updated forecast leaves; empty where that could not be read.
@@ -622,11 +629,13 @@ def precompute_production(
     )
 
 
-def _missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
+def _missing_forecast(delivery: NotificationDelivery, now: datetime) -> MissingForecast:
     plant = report_plant(delivery)
+    if plant is None:
+        return MissingForecast()
     with translation.override(delivery.language):
-        step = missing_forecast_step(plant, slot_days(delivery)[1], now) if plant else None
-        return _written_step(step)
+        reason = _written_step(missing_forecast_step(plant, slot_days(delivery)[1], now))
+    return MissingForecast(reason, not reason and in_preparation(delivery, plant.pk, now))
 
 
 def _written_step(step: Step | None) -> dict[str, str]:
@@ -646,10 +655,10 @@ def _details_to_check(
     return isolate_optional_part(delivery.pk, written, {}, event="details_warning_failed")
 
 
-def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
+def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> MissingForecast:
     return limited_read(
         lambda: _missing_forecast(delivery, now),
-        {},
+        MissingForecast(),
         limit=READ_LIMIT,
         logger=logger,
         event="missing_forecast_read_failed",
@@ -890,9 +899,11 @@ def compose(
     if issue is None:
         missing = (
             production.missing_forecast if production else _limited_missing_forecast(delivery, now)
-        )
-        if missing:
-            context["missing_forecast"] = missing
+        ) or MissingForecast()
+        if missing.reason:
+            context["missing_forecast"] = missing.reason
+        if missing.in_preparation:
+            context["in_preparation"] = True
     elif to_check := _details_to_check(delivery, issue, issue_version):
         context["details_to_check"] = to_check
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
@@ -1094,6 +1105,17 @@ def _remaining_open_losses(
     return kept
 
 
+def _due_line(
+    delivery: NotificationDelivery, issue: MethodIssue | None, version: MethodIssueVersion | None
+) -> str:
+    """An email that leaves after its time keeps to the rounds begun by then, so the plant's page
+    may already show a newer forecast."""
+    if issue is None or not is_late(delivery):
+        return ""
+    with translation.override(delivery.language):
+        return due_line(delivery, version.committed_at if version else issue.issued_at)
+
+
 def _refresh_open_losses(
     delivery: NotificationDelivery,
     payload: dict[str, Any],
@@ -1117,21 +1139,25 @@ def _refresh_open_losses(
         if len(kept) == len(frozen_losses):
             return
         updated_context: dict[str, object] = {**context, "open_losses": kept}
+        # Written anew with the rest: the release before may have frozen it in other words.
+        carried = (
+            _due_line(delivery, delivery.method_issue, delivery.method_issue_version)
+            if payload.get("due_line")
+            else ""
+        )
         with translation.override(delivery.language):
             rendered = render_forecast_bodies(
                 prepared_at=delivery.prepared_at or delivery.scheduled_for,
                 report_context=updated_context,
                 stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE,
-                mail=replace(
-                    forecast_mail(delivery, with_stop=payload.get("stop_footer") is True),
-                    due_line=cast(str, payload["due_line"]),
+                mail=forecast_mail(
+                    delivery, with_stop=payload.get("stop_footer") is True, due_line=carried
                 ),
-                subject=cast(str, payload["subject"]),
             )
         updated_payload: dict[str, object] = {
             **payload,
-            "body": rendered["body"],
-            "html": rendered["html"],
+            **rendered,
+            "due_line": carried,
             "report_context": updated_context,
         }
         NotificationDelivery.objects.filter(_proven_unsent_filter(delivery), pk=delivery.pk).update(
@@ -1249,40 +1275,22 @@ def revalidate_before_transmit(
     return True
 
 
-def _update_lead(changed: ChangedHours | None, *, arrived: bool) -> str:
+def _update_lead(changed: ChangedHours | None) -> str:
     """Without a comparison it names no day as the changed one."""
-    if changed is None and arrived:
+    if changed is None:
         return pgettext(
             "forecast mail update lead",
             "The forecast was updated and replaces the %(previous_time)s email.",
         )
-    if changed is None:
-        return pgettext(
-            "forecast mail update lead",
-            "The forecast was updated. If you received the %(previous_time)s email, "
-            "use this one instead.",
-        )
-    if changed.only_today and arrived:
+    if changed.only_today:
         return pgettext(
             "forecast mail update lead",
             "Today's forecast was updated and replaces the %(previous_time)s email. "
             "Tomorrow is unchanged.",
         )
-    if changed.only_today:
-        return pgettext(
-            "forecast mail update lead",
-            "Today's forecast was updated. If you received the %(previous_time)s email, "
-            "use this one instead. Tomorrow is unchanged.",
-        )
-    if arrived:
-        return pgettext(
-            "forecast mail update lead",
-            "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
-        )
     return pgettext(
         "forecast mail update lead",
-        "The forecast for %(day)s was updated. If you received the %(previous_time)s "
-        "email, use this one instead.",
+        "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
     )
 
 
@@ -1323,7 +1331,7 @@ def _replaced_email(
         delivery.pk, compared, None, event=UPDATE_DETAILS_FAILED
     )
     with translation.override(delivery.language):
-        lead = _update_lead(changed, arrived=arrived) % {
+        lead = _update_lead(changed) % {
             "day": assumed_day(tomorrow),
             "previous_time": update_moment_text(
                 prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
@@ -1372,6 +1380,8 @@ def _freeze(
             **_replaced_email(delivery, delivery.predecessor, prepared, prepared_at),
         }
 
+    carried = _due_line(delivery, prepared.issue, prepared.issue_version)
+
     def rendered() -> EmailMultiAlternatives:
         return render_message(
             delivery,
@@ -1379,6 +1389,7 @@ def _freeze(
             prepared_at=prepared_at,
             stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
             loss_prompt=loss_prompt,
+            due_line=carried,
         )
 
     days = cast(list[dict[str, object]], context["days"])
@@ -1396,8 +1407,6 @@ def _freeze(
         if message is None:
             context = {**context, "days": [{**day, "other": None} for day in days]}
     message = message or rendered()
-    with translation.override(delivery.language):
-        frozen_due_line = due_line(delivery)
     has_today = prepared.today_issue is not None and (
         _has_data(today_figures) or _has_data(tomorrow_figures)
     )
@@ -1418,7 +1427,8 @@ def _freeze(
         "prepared_message": {
             **message_payload(message),
             "report_context": context,
-            "due_line": frozen_due_line,
+            # The release before reads it when it sends an email frozen by this one.
+            "due_line": carried,
             "stop_footer": True,
         },
     }

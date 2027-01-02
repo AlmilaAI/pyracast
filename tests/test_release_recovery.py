@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from deploy import backup, operations_log, release_record, release_recovery, reset_database
+from deploy import backup, frozen, operations_log, release_record, release_recovery, reset_database
 from deploy import host as host_files
 from deploy.reset_database import Host
 from tests.support.reset_host import (
@@ -158,13 +158,23 @@ def shown(calls: list[list[str]]) -> list[list[str]]:
     return [["curl", call[-1]] if call[0] == "curl" else call for call in calls]
 
 
-def assessment(host: Host, broker: str = CURRENT_BROKER) -> list[list[str]]:
+SWEEP = [
+    ["docker", "ps", "--all", "--quiet", "--filter", "label=pyracast.reset"],
+    ["docker", "volume", "ls", "--quiet", "--filter", "label=pyracast.reset"],
+]
+
+
+def assessment(host: Host) -> list[list[str]]:
+    return [*SWEEP, *broker_checks(host)]
+
+
+def broker_checks(host: Host) -> list[list[str]]:
     compose = reset_database.compose(host)
     return [
         [*compose, "config", "--format", "json", "--no-env-resolution"],
         [*compose, "ps", "--all", "--quiet", "rabbitmq"],
         ["docker", "inspect", "rabbitmq-container"],
-        ["docker", "image", "inspect", "--format", "{{.Id}}", broker],
+        ["docker", "image", "inspect", "--format", "{{.Id}}", CURRENT_BROKER],
     ]
 
 
@@ -172,7 +182,7 @@ def stop_order(host: Host) -> list[list[str]]:
     compose = reset_database.compose(host)
     return [
         [*compose, "stop", "-t", "660", "dispatcher"],
-        [*compose, "stop", "-t", "660", "worker", "background", "notifications"],
+        [*compose, "stop", "-t", "660", "worker", "background", "links", "notifications"],
         [*compose, "stop", "-t", "30", "web"],
         [*compose, "stop", "-t", "100", "api"],
         reset_database.status_command(host),
@@ -241,6 +251,37 @@ def test_a_release_interrupted_before_its_recovery_point_serves_the_previous_rel
 
     assert commands.calls == []
     assert recovery.events == []
+
+
+def test_interrupted_verification_is_removed_before_restarting_the_site(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands = recovery.commands
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        result = commands(command, **kwargs)
+        if command in SWEEP:
+            result.stdout = "orphan" if command == SWEEP[0] else "orphan-data"
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert recovery.run() == 0
+    assert commands.calls[:4] == [
+        SWEEP[0],
+        ["docker", "rm", "--force", "orphan"],
+        SWEEP[1],
+        ["docker", "volume", "rm", "orphan-data"],
+    ]
+    assert not recovery.host.marker.exists()
+
+
+def test_failed_cleanup_warns_but_does_not_prevent_reopening(
+    recovery: Recovery, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recovery.commands.fail = "label=pyracast.reset"
+    assert recovery.run() == 0
+    assert not recovery.host.marker.exists()
+    assert "Cleaning up the verification database" in capsys.readouterr().err
 
 
 def test_the_command_line_runs_the_recovery_with_the_host_configuration(
@@ -506,7 +547,7 @@ def test_an_operators_maintenance_is_never_touched_and_never_reported(
 
     assert recovery.run() == 0
 
-    assert recovery.commands.calls == []
+    assert recovery.commands.calls == SWEEP
     assert recovery.events == []
     assert recovery.host.marker.read_bytes() == marker
 
@@ -899,7 +940,7 @@ def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
     assert recovery.run() == 1
 
     # The refusal of a changed database reads the broker evidence again to name the next step.
-    reread = assessment(host) if change == "database_changed" else []
+    reread = broker_checks(host) if change == "database_changed" else []
     assert shown(commands.calls) == [*assessment(host), *reread]
     assert not recovery.record_path.exists()
     assert commands.running & {"api", "web"} == {"api", "web"}
@@ -1826,3 +1867,266 @@ def test_a_recovery_record_is_flushed_with_its_directory(
 
     assert flushed[-1] == tmp_path
     assert json.loads((tmp_path / "record.json").read_text()) == {"phase": "done"}
+
+
+@pytest.mark.parametrize("record", ["{}", "null"])
+def test_a_frozen_release_never_restarts_on_an_unidentified_database(
+    recovery: Recovery, record: str
+) -> None:
+    host = recovery.host
+    host.frozen.write_text(record)
+
+    assert recovery.run() == 0
+    assert host.marker.exists()
+    assert recovery.blocked()[0]["recovery"] == "unreadable"
+    assert not recovery.commands.unit_active
+    assert release_record.admit(host, release_record.Admission()) == 75
+
+
+def frozen_point(recovery: Recovery, *, promoted: bool = False) -> frozen.Point:
+    host = recovery.host
+    host.state.mkdir(exist_ok=True)
+    point = frozen.Point(
+        marker=recovery.marker_hash(),
+        release=OLDER_RELEASE if promoted else host.release_name,
+        target=host.release_name if promoted else OLDER_RELEASE,
+        original=42,
+        started_at="2027-01-01T20:30:00+00:00",
+    )
+    point.save(host.frozen)
+    return point
+
+
+def test_the_frozen_database_excludes_every_competing_recovery(recovery: Recovery) -> None:
+    host = recovery.host
+    point = frozen_point(recovery)
+    assert "pyracast-release-recovery.service" in release_recovery.advice(host)
+    for command in (reset_database.abort, reset_database.prepare):
+        with pytest.raises(reset_database.RefusedError, match="frozen"):
+            command(host)
+
+    recovery.session()
+    assert recovery.run() == 0
+    assert recovery.blocked()[0]["recovery"] == "unreadable"
+    host.session.unlink()
+    dataclasses.replace(point, marker="0" * 64).save(host.frozen)
+    assert recovery.run() == 0
+    assert len(recovery.blocked()) == 2
+    assert host.marker.exists()
+    assert not recovery.commands.unit_active
+
+
+def test_recovery_waits_for_a_stranded_migration_before_returning_the_original(
+    recovery: Recovery,
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    point = frozen_point(recovery)
+    host.frozen.write_text(json.dumps(dataclasses.asdict(point) | {"future": 1}))
+    reserve = host.state / "frozen.reserve"
+    reserve.touch()
+    commands.listed_one_offs = "abc api\n123 migrate"
+    commands.fail = "docker wait 123"
+    assert recovery.run() == 1
+    assert host.frozen.exists()
+    assert host.marker.exists()
+    assert not reserve.exists()
+    assert not any("original=42" in command for command in commands.calls)
+    commands.fail = None
+    commands.listed_one_offs = ""
+    assert recovery.run() == 0
+    assert not host.frozen.exists()
+    assert not host.marker.exists()
+    assert commands.unit_active
+    assert commands.index("stop -t 100 api") < commands.index("original=42")
+    assert commands.index("RENAME TO pyracast;") < commands.index("switch-runtime")
+    assert commands.index("switch-runtime") < commands.index("migrate --check")
+
+
+def test_a_promoted_copy_is_never_rolled_back(recovery: Recovery) -> None:
+    host = recovery.host
+    frozen_point(recovery, promoted=True)
+    with pytest.raises(reset_database.RefusedError, match="served"):
+        frozen.rollback(host)
+    assert recovery.run() == 0
+    assert host.frozen_backup.exists()
+    assert not host.frozen.exists()
+    assert not host.marker.exists()
+    assert recovery.commands.unit_active
+    assert recovery.events[0][2]["recovery"] == "promoted"
+    assert not any("RENAME TO" in command for command in recovery.commands.inputs)
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing", "release", "incomplete", "upload", "lost", "counts", "empty", "drop"]
+)
+def test_only_a_proven_frozen_database_can_be_retired(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    point = frozen_point(recovery, promoted=True)
+    frozen.enable_writes(host)
+    host.marker.unlink()
+    (host.environment / "runtime.env").touch()
+    calls: list[str] = []
+    counts = {"django_migrations": 0 if failure == "empty" else 7, "accounts_tenant": 3}
+    original_psql = commands.psql
+
+    def query(command: list[str]) -> str:
+        if "FROM pg_database" in command[-1]:
+            return "" if failure == "missing" else "42"
+        if "original=42" in command:
+            calls.append("retire")
+            assert frozen.read(host).proved
+            if failure == "drop" and calls.count("retire") == 1:
+                raise OSError("interrupted after drop")
+        return original_psql(command)
+
+    def dump(command: list[str], **options: Any) -> None:
+        assert command[-1] == "pyracast_before"
+        assert "nice" in command
+        assert b"\\setenv PGDATABASE :DBNAME" in options["stdin"].read()
+        calls.append("dump")
+        assert not (host.state / "frozen.dump").exists()
+        options["stdout"].write(json.dumps(counts).encode())
+        options["stderr"].write(b"pyracast-counts " + json.dumps(counts).encode())
+
+    def upload(bucket: str, name: str, archive: Path) -> None:
+        assert host.bucket == bucket
+        assert name.startswith("postgres/2027/01/01/20270101T203000Z-prerelease-")
+        assert (name != point.name) == (failure == "lost" and "upload" in calls)
+        assert json.loads(archive.read_bytes()) == counts
+        assert frozen.read(host).counts == counts
+        calls.append("upload")
+        if failure in ("lost", "upload") and calls.count("upload") == 1:
+            if failure == "lost":
+                archive.unlink()
+            raise OSError("no response")
+
+    monkeypatch.setattr(commands, "psql", query)
+    monkeypatch.setattr(backup, "bounded_run", dump)
+    monkeypatch.setattr(backup, "upload_backup", upload)
+    if failure == "release":
+        dataclasses.replace(point, release=point.target).save(host.frozen_backup)
+    if failure == "incomplete":
+        dataclasses.replace(point, proved=True).save(host.frozen_backup)
+    if failure == "counts":
+        commands.verification_counts = counts | {"accounts_tenant": 2}
+    monkeypatch.setattr(reset_database, "load_host", lambda config: host)
+    assert recovery.run() == 0
+    assert not calls
+    assert recovery.main("prove-frozen") == 1
+    assert recovery.events == [("pyracast_backup_failed", "ERROR", {"reason": "frozen_backup"})]
+    assert host.frozen_backup.exists()
+    assert not host.marker.exists()
+    assert ("retire" in calls) == (failure == "drop")
+    if failure in ("missing", "release", "incomplete", "empty"):
+        return
+    commands.verification_counts = None
+    # A newer release can be holding the lock throughout a retry.
+    with reset_database.release_lock(host):
+        assert recovery.main("prove-frozen") == 0
+    assert not host.frozen_backup.exists()
+    assert not (host.state / "frozen.dump").exists()
+    assert calls.count("dump") == (2 if failure == "lost" else 1)
+    assert calls.count("upload") == (1 if failure == "drop" else 2)
+    assert calls[-1] == "retire"
+    assert commands.index("--cpus=1") < commands.index("--jobs=2")
+    assert commands.index("--jobs=2") < commands.index("DROP DATABASE pyracast_before")
+
+
+def test_an_interrupted_copy_with_orphan_files_alerts_without_blocking_service(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    frozen_point(recovery)
+    original = recovery.commands.psql
+
+    def query(command: list[str]) -> str:
+        return "119209\n" if "pg_ls_dir" in command[-1] else original(command)
+
+    monkeypatch.setattr(recovery.commands, "psql", query)
+    assert recovery.run() == 0
+    assert recovery.commands.unit_active
+    assert recovery.events[0] == (
+        "pyracast_backup_failed",
+        "ERROR",
+        {"reason": "unregistered_database"},
+    )
+
+
+def test_the_installer_preserves_the_drained_database_before_creating_the_candidate(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host, commands = recovery.host, recovery.commands
+    host.state.mkdir()
+    host.marker.write_text(installer_marker(OLDER_RELEASE[:40]))
+    monkeypatch.setattr(reset_database, "load_host", lambda config: host)
+    monkeypatch.setattr(host_files, "holds_release_lock", lambda number: number == 9)
+    original = commands.psql
+
+    def query(command: list[str]) -> str:
+        if "SELECT oid FROM pg_database" in command[-1]:
+            return "42"
+        return original(command)
+
+    monkeypatch.setattr(commands, "psql", query)
+    assert recovery.main("--lock-fd", "9", "freeze", OLDER_RELEASE) == 0
+    point = frozen.read(host, host.marker.read_bytes())
+    assert point.original == 42
+    assert point.target == OLDER_RELEASE
+    assert point.release == host.release_name
+    assert (host.state / "frozen.reserve").stat().st_size > 0
+    statement = next(script for script in commands.inputs if "FILE_COPY" in script)
+    assert statement.index("RENAME TO pyracast_before") < statement.index("CREATE DATABASE")
+    assert "TEMPLATE pyracast_before" in statement
+    assert commands.index("FILE_COPY") < commands.index("ALTER DEFAULT PRIVILEGES")
+
+    with pytest.raises(reset_database.RefusedError, match="fresh installer"):
+        recovery.main("--lock-fd", "9", "freeze", OLDER_RELEASE)
+    with pytest.raises(reset_database.RefusedError, match="promoted"):
+        recovery.main("--lock-fd", "9", "enable-writes")
+    dataclasses.replace(point, release=point.target, target=point.release).save(host.frozen)
+    assert recovery.main("--lock-fd", "9", "enable-writes") == 0
+    assert any("RESET default_transaction_read_only" in text for text in commands.inputs)
+
+
+def test_a_worker_failure_after_opening_allows_a_forward_repair(recovery: Recovery) -> None:
+    host = recovery.host
+    point = frozen_point(recovery, promoted=True)
+    host.frozen.write_text(json.dumps(dataclasses.asdict(point) | {"future": 1}))
+    assert release_record.admit(host, release_record.Admission()) == 75
+    frozen.enable_writes(host)
+    recovery.write_record(marker=point.marker, attempts=3, phase="stopped")
+    assert recovery.run() == 0
+    assert recovery.blocked()[0]["recovery"] == "attempts_spent"
+    automatic = release_record.Admission(release=OLDER_RELEASE)
+    assert release_record.admit(host, automatic) == 0
+    recovery.session()
+    assert release_record.admit(host, automatic) == 3
+    recovery.session(marker="previous maintenance")
+    assert release_record.admit(host, automatic) == 0
+    host.marker.write_text(installer_marker(OLDER_RELEASE[:40]))
+    assert release_record.admit(host, release_record.Admission(release=OLDER_RELEASE)) == 3
+    assert release_record.admit(host, release_record.Admission()) == 0
+
+
+def test_a_second_frozen_proof_quietly_leaves_the_first_alone(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host = recovery.host
+    frozen_point(recovery, promoted=True)
+    frozen.enable_writes(host)
+    host.marker.unlink()
+    calls: list[frozen.Point] = []
+
+    def prove(machine: Host, point: frozen.Point) -> frozen.Point:
+        calls.append(point)
+        if len(calls) == 1:
+            assert frozen.finish_backup(machine) == 0
+            assert capsys.readouterr() == ("", "")
+        return point
+
+    monkeypatch.setattr(frozen, "prove", prove)
+    capsys.readouterr()
+    assert frozen.finish_backup(host) == 0
+    assert len(calls) == 1
+    assert not recovery.events

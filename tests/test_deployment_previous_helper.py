@@ -150,8 +150,8 @@ def function_body(name: str) -> str:
     return script[start : script.index("\n}\n", start) + 1]
 
 
-def left_running() -> set[str]:
-    """The services the installer's stop path leaves up after a failure in the maintenance."""
+def services_after_full_stop() -> set[str]:
+    """Recovery requires the operator to stop web if the installer left it serving."""
     stopped = {
         service
         for match in re.finditer(
@@ -326,7 +326,7 @@ def run_helper(root: Path, state: Path, arguments: str) -> subprocess.CompletedP
             MODEL,
             str(root),
             str(state),
-            json.dumps(sorted(left_running())),
+            json.dumps(sorted(services_after_full_stop())),
             str(state / "host.json"),
             *arguments.split(),
         ],
@@ -358,8 +358,8 @@ def broker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCommands:
     return commands
 
 
-def test_a_failed_release_leaves_the_notice_and_no_application_service_up() -> None:
-    running = left_running()
+def test_a_full_stop_before_recovery_leaves_the_notice_and_no_application_service_up() -> None:
+    running = services_after_full_stop()
 
     assert running == {"gateway", "maintenance", *reset_database.SUPPORT_SERVICES}
     assert running & reset_database.APPLICATION_SERVICES == set()
@@ -1649,9 +1649,12 @@ def test_the_advice_for_an_unchanged_database_keeps_the_abort(tmp_path: Path) ->
 
 
 def test_the_released_helper_restores_a_quiet_session_this_checkout_recorded(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = released_helper(tmp_path / "released")
+    monkeypatch.setitem(
+        COUNTS, "current", COUNTS["current"] + "\ndjango_session 0\nusersessions_usersession 0"
+    )
     maintenance = Maintenance(tmp_path / "host")
     maintenance.release(migrates=True)
 

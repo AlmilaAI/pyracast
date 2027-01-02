@@ -22,7 +22,7 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 2. When the release lock is free, no release-blocked marker stands and `pyracast.service` is
    active, the watchdog starts stopped containers and restarts unhealthy app containers (capped
    per hour -> `cap_reached`; paused, Engine-restarting, `compose run` and running PostgreSQL
-   stay untouched; RabbitMQ restarts only on failed `ping`; thread-bound worker failures need
+   stay untouched; RabbitMQ restarts only on failed `ping`; busy threads in `worker`, `background`, `links` and `notifications` need
    a confirmation check). It never heals on a delivery-health result.
 3. Cloud Monitoring alerts on `deploy/operations_events.py` (including
    [fault mails](fault-mails.md) and `delivery_unreadable`), `unhandled_errors`
@@ -47,9 +47,13 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 
 ## Backups
 
-- Hourly and pre-release dumps exclude [kept pasts](kept-past.md) (no WAL archiving); weekly
-  rehearsals verify the newest dump. The host holds create/read permissions only (cannot
-  delete backups). Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
+- Maintenance never resets [backup alarms](../DEPLOYMENT.md#alert-events). Hourly uploads retry
+  one pending archive. Weekly rehearsals use the latest backup pointer. [Frozen releases](release-pipeline.md)
+  use a separate timer and restore container without advancing that pointer.
+- [Offsite](../DEPLOYMENT.md#offsite-rehearsal) streams the first hourly dump each UTC day.
+  `deploy/offsite.py` keeps seven nights after readback (size and SHA-256).
+  A snapshot overdue by the 36-hour limit alerts once. The next send checks for failed
+  drills or 33 days without a pass.
 - Restore holds mail and scheduled work unless the helper proves nothing served after the
   dump (`prepare` dump or a release dump before its new code served; stop the old host first).
   The hold ends all sessions and support visits, revokes all active `PortfolioFeedToken`s

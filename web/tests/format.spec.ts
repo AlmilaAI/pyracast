@@ -21,6 +21,7 @@ import {
     formatDate,
     formatDay,
     formatPeriod,
+    formatOnDay,
     formatPlantClock,
     formatRestoreDeadline,
     formatShortDate,
@@ -200,6 +201,29 @@ test("a short day omits the year in the same year and keeps it across a year bou
     );
     expect(formatShortDay("en", "26.11.2026", "2026-12-14")).toBe(MISSING);
     expect(formatShortDay("en", "2026-12-21", "bad")).toBe(MISSING);
+});
+
+test("a day inside a Turkish sentence carries the ending of its month", () => {
+    const days = Array.from(
+        { length: 12 },
+        (_, month) => `2026-${String(month + 1).padStart(2, "0")}-05`,
+    );
+    expect(days.map((day) => formatOnDay("tr", day))).toEqual([
+        "5 Ocak'ta",
+        "5 Şubat'ta",
+        "5 Mart'ta",
+        "5 Nisan'da",
+        "5 Mayıs'ta",
+        "5 Haziran'da",
+        "5 Temmuz'da",
+        "5 Ağustos'ta",
+        "5 Eylül'de",
+        "5 Ekim'de",
+        "5 Kasım'da",
+        "5 Aralık'ta",
+    ]);
+    expect(formatOnDay("en", "2026-11-10")).toBe("10 November");
+    expect(formatOnDay("tr", "10.11.2026")).toBe(MISSING);
 });
 
 test("a weekday day pairs the weekday, day and full month for each language", () => {

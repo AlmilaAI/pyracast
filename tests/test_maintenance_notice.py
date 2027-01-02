@@ -1,10 +1,9 @@
 import http.client
 import json
-import socket
 import threading
 from collections.abc import Iterator
 from email.message import Message
-from http.server import ThreadingHTTPServer
+from wsgiref.simple_server import make_server
 
 import pytest
 from django.test import RequestFactory
@@ -17,7 +16,7 @@ from pyracast.errors import MESSAGES, ErrorCode
 
 @pytest.fixture
 def origin() -> Iterator[str]:
-    server = maintenance.server("127.0.0.1", 0)
+    server = make_server("127.0.0.1", 0, maintenance.application)
     thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
@@ -29,12 +28,12 @@ def origin() -> Iterator[str]:
 
 
 def fetch(
-    url: str, accept: str = "*/*", headers: dict[str, str] | None = None
+    url: str, accept: str = "*/*", headers: dict[str, str] | None = None, method: str = "GET"
 ) -> tuple[int, Message, bytes]:
     origin, path = url.split("/", 1)
     connection = http.client.HTTPConnection(origin, timeout=5)
     try:
-        connection.request("GET", f"/{path}", headers={"Accept": accept, **(headers or {})})
+        connection.request(method, f"/{path}", headers={"Accept": accept, **(headers or {})})
         response = connection.getresponse()
         return response.status, response.headers, response.read()
     finally:
@@ -60,6 +59,7 @@ def test_an_api_call_gets_the_api_error_body_with_a_retry_delay(origin: str, acc
     assert headers["Retry-After"] == str(maintenance.RETRY_AFTER_SECONDS)
     assert headers["Content-Type"] == "application/json"
     assert headers["Cache-Control"] == "no-store"
+    assert "X-Pyracast-Write" not in headers
     assert json.loads(body) == {
         "code": "maintenance",
         "message": maintenance.MESSAGES["en"],
@@ -127,21 +127,6 @@ def test_health_answers_ok_for_the_container_check(origin: str) -> None:
     assert (status, body) == (200, b"ok")
 
 
-def test_main_serves_on_the_container_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    served: list[tuple[str, int]] = []
-    monkeypatch.setattr(socket, "gethostname", lambda: "maintenance")
-    monkeypatch.setattr(socket, "gethostbyname", lambda name: "127.0.0.1")
-    monkeypatch.setattr(
-        ThreadingHTTPServer,
-        "serve_forever",
-        lambda self, poll_interval=0.5: served.append(self.server_address),
-    )
-
-    maintenance.main(port=0)
-
-    assert served[0][0] == "127.0.0.1"
-
-
 def refusal_answer(headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
     request = RequestFactory().post("/api/tenants/1/sites/", headers=headers)
     response = error_json(request, lambda: coded(ErrorCode.REQUEST_TOO_LARGE, 413))
@@ -177,3 +162,13 @@ def test_the_refusal_messages_are_the_catalogued_api_messages() -> None:
         with translation.override(language):
             assert str(MESSAGES[ErrorCode.REQUEST_TOO_LARGE]) == message
     assert ErrorCode.REQUEST_TOO_LARGE.value == maintenance.TOO_LARGE_CODE
+
+
+@pytest.mark.parametrize("path", ["/api/session/", "/api/auth/login/", "/api/csp-reports/"])
+def test_writes_during_a_migration_get_the_usual_api_notice(origin: str, path: str) -> None:
+    status, headers, body = fetch(origin + path, method="POST")
+
+    assert status == 503
+    assert headers["Retry-After"] == "60"
+    assert body == maintenance.api_body("en")
+    assert headers["X-Pyracast-Write"] == "refused"

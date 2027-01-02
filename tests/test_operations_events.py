@@ -623,6 +623,6 @@ def test_the_policy_texts_say_what_the_lines_say() -> None:
         "has for more than 30 minutes."
     )
     assert descriptions["backup"] == (
-        "A database backup failed, or none was verified within 90 minutes of the last one or of "
-        "a maintenance's end."
+        "A database backup failed or the latest verified snapshot is over 90 minutes old, "
+        "including time in maintenance."
     )

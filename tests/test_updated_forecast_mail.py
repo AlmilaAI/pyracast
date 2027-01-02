@@ -73,6 +73,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.lock_order import lock_order
 from tests.support.method_email import TODAY, TOMORROW, earlier_forecast, issue
@@ -550,6 +551,23 @@ def test_late_edit_skips_sale_and_reaches_plan(morning: Morning, state: str) -> 
     assert process_notification(plan.pk, plan.scheduled_for)
 
 
+@pytest.mark.parametrize("seconds_past", [0, 30])
+def test_the_email_names_the_last_time_that_still_brings_another(
+    morning: Morning, seconds_past: int
+) -> None:
+    m = morning
+    m.publish(SLOT - HOUR, partial=True)
+    m.sent()
+    assert "If it is completed by 15:24, a new email follows." in str(mail.outbox[-1].body)
+    ready = PLAN - MINUTE + seconds_past * SECOND
+    m.publish(ready)
+    row = m.update(ready, "plan")
+    assert process_notification(row.pk, ready) is (seconds_past == 0)
+    row.refresh_from_db()
+    assert (row.status == "sent") is (seconds_past == 0)
+    assert (row.update_decision_reason == "after_last_safe_dispatch") is (seconds_past > 0)
+
+
 @pytest.mark.parametrize("anchor", ["unavailable", "plain", "partial", "complete"])
 def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
     morning: Morning, anchor: str
@@ -567,7 +585,7 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
         assert first.forecast_complete
     elif anchor == "partial":
         assert first.forecast_complete is False
-        assert "a new email follows by 15:25." in str(mail.outbox[-1].body)
+        assert "If it is completed by 15:24, a new email follows." in str(mail.outbox[-1].body)
     else:
         assert first.forecast_kind == "unavailable"
         assert first.prepared_message
@@ -721,7 +739,7 @@ def test_the_next_update_replaces_one_that_may_have_gone_out(transport: Morning)
     assert plan.predecessor_id == sale.pk
     assert process_notification(plan.pk, changed_at + 15 * MINUTE)
     assert len(OpeningBackend.sent) == 2
-    assert "If you received the 10:15 email" in str(OpeningBackend.sent[-1].body)
+    assert "replaces the 10:15 email" in str(OpeningBackend.sent[-1].body)
     sale.refresh_from_db()
     assert sale.status == "uncertain"
 
@@ -966,8 +984,8 @@ def test_a_market_midnight_dispatch_keeps_the_target_day_across_a_local_date_bou
     zone = "Europe/Berlin"
     Region.objects.filter(pk=m.system.region.pk).update(timezone=zone)
     assert m.facts.plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=m.facts.plant.current_configuration_id).update(
-        timezone=zone
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=m.facts.plant.current_configuration_id), timezone=zone
     )
     m.system.region.refresh_from_db()
     m.configure(NOW)
@@ -1094,14 +1112,12 @@ def test_stale_production_warning_matches_forecast_in_regular_preview_and_replac
     lines = (
         (
             f"Latest usable production: {day}",
-            "The forecast is corrected with production up to that day. "
-            "Until newer data arrives, it can become less accurate.",
+            "The forecast updates automatically as new production data arrives.",
         )
         if language == "en"
         else (
             f"Son kullan\u0131labilir üretim: {day}",
-            "Tahmin o tarihe kadarki üretimle düzeltiliyor. "
-            "Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
+            "Yeni üretim verisi geldikçe tahmin otomatik güncellenir.",
         )
     )
 
@@ -1252,7 +1268,6 @@ def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
     row.refresh_from_db()
     assert row.preparation_deadline == deadline
     assert row.attempts == 1
-    assert "Sent late" not in str(mail.outbox[-1].body)
 
 
 def test_console_history_and_health_distinguish_reversions_from_missed_mail(

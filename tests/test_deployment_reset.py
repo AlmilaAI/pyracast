@@ -21,9 +21,13 @@ from typing import Any
 from urllib.parse import unquote
 
 import pytest
+from allauth.usersessions.models import UserSession
+from django.contrib.auth.models import User
+from django.contrib.sessions.models import Session
 from django.db import connection
+from django.utils import timezone
 
-from deploy import release_record, reset_database
+from deploy import backup, release_record, reset_database
 from deploy.reset_database import Host, RefusedError
 from tests.support.reset_host import (
     APPLICATION,
@@ -89,7 +93,7 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     stops = [call[call.index("stop") + 1 :] for call in commands.calls if "stop" in call]
     assert stops == [
         ["-t", "660", "dispatcher"],
-        ["-t", "660", "worker", "background", "notifications"],
+        ["-t", "660", "worker", "background", "links", "notifications"],
         ["-t", "30", "web"],
         ["-t", "100", "api"],
     ]
@@ -98,6 +102,9 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     assert (
         "--exclude-table-data=public.method_forecasts_keptpast"
         in commands.calls[commands.index("pg_dump")]
+    )
+    assert (
+        "--exclude-table-data=public.links_sourcereply" in commands.calls[commands.index("pg_dump")]
     )
     listed = commands.calls[commands.index(" ps --services")]
     assert listed[-6:] == ["--status", "running", "--status", "restarting", "--status", "paused"]
@@ -216,6 +223,40 @@ def test_prepare_dumps_nothing_while_an_application_container_keeps_running(
     assert uploads == {}
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        "django_session",
+        "usersessions_usersession",
+        "links_sourcereply",
+        "method_forecasts_keptpast",
+    ],
+)
+def test_prepare_excludes_only_the_data_and_counts_the_real_restored_rows(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], table: str
+) -> None:
+    commands.live[table] = 7
+    name = prepared(host, uploads)
+    assert f"--exclude-table-data=public.{table}" in commands.calls[commands.index("pg_dump")]
+    assert saved_record(host, name)["counts"] == {
+        "accounts_tenant": 2,
+        "django_migrations": 88,
+        table: 0,
+    }
+    assert table not in reset_database.COUNT_SQL
+
+
+@pytest.mark.parametrize(("table", "found"), [("django_session", 7), ("accounts_tenant", 0)])
+def test_prepare_refuses_both_a_leaked_session_and_an_unexpected_empty_table(
+    host: Host, commands: FakeCommands, table: str, found: int, uploads: dict[str, bytes]
+) -> None:
+    commands.live["django_session"] = 7
+    commands.verification_counts = commands.live | {"django_session": 0, table: found}
+    with pytest.raises(RuntimeError, match=f"{table}: expected .*found {found}"):
+        reset_database.prepare(host)
+    assert not host.session.exists()
+
+
 def test_prepare_records_nothing_when_the_verification_restore_differs(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes]
 ) -> None:
@@ -229,16 +270,40 @@ def test_prepare_records_nothing_when_the_verification_restore_differs(
     assert commands.destructive_calls() == []
 
 
+@pytest.mark.parametrize("failure", ["--mount", "--no-owner"])
 def test_failed_verification_restore_removes_its_container_and_volume(
-    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], failure: str
 ) -> None:
-    commands.fail = "--no-owner"
+    commands.fail = failure
     with pytest.raises(subprocess.CalledProcessError):
         reset_database.prepare(host)
     assert commands.calls[-2][:3] == ["docker", "rm", "--force"]
     assert commands.calls[-1][:3] == ["docker", "volume", "rm"]
+    assert not host.session.exists()
+
+
+def test_verification_sweeps_orphans_and_reads_the_private_dump_without_copying(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+    label = "pyracast.reset"
+    create = next(call for call in commands.calls if call[:3] == ["docker", "volume", "create"])
     start = next(call for call in commands.calls if call[:2] == ["docker", "run"])
+    assert create[3:5] == ["--label", label]
+    assert start[start.index("--label") + 1] == label
+    for listing in (["docker", "ps", "--all"], ["docker", "volume", "ls"]):
+        read = [*listing, "--quiet", "--filter", f"label={label}"]
+        assert commands.calls.index(read) < commands.calls.index(create)
+    mount = start[start.index("--mount") + 1]
+    assert mount == f"type=bind,source={kept_archive(host, name)},target=/verify.dump,readonly"
     assert start[start.index("--network") + 1] == "none"
+    assert {"fsync=off", "full_page_writes=off"} <= set(start)
+    restore = commands.calls[commands.index("pg_restore")]
+    assert {"--jobs=4", "--exit-on-error"} <= set(restore)
+    assert "--single-transaction" not in restore
+    assert restore[:4] == ["docker", "exec", "--user", "0"]
+    assert restore[5] == "pg_restore"
+    assert restore[-1] == "/verify.dump"
 
 
 def test_verification_restore_waits_for_the_tcp_server(
@@ -281,7 +346,11 @@ def test_abort_starts_the_previous_release_and_clears_the_marker(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     prepared(host, uploads)
+    routes = host.marker.parent / "gateway-maintenance" / "notice.yml"
+    routes.parent.mkdir()
+    routes.touch()
     reset_database.abort(host)
+    assert not routes.exists()
     assert not host.marker.exists()
     assert commands.running == APPLICATION | EDGE | SUPPORT
     # The previous release renders its own secrets: the failed release may have changed them.
@@ -470,6 +539,20 @@ def test_a_retried_abort_after_a_host_restart_starts_the_unit(
 
 
 @pytest.mark.django_db
+def test_dump_expects_empty_sessions_but_restore_measures_every_table() -> None:
+    user = User.objects.create_user(username="restore-test")
+    Session.objects.create(session_key="active", session_data="", expire_date=timezone.now())
+    UserSession.objects.create(user=user, session_key="active", ip="127.0.0.1", user_agent="test")
+    with connection.cursor() as cursor:
+        cursor.execute(backup.DUMP_COUNTS_SQL)
+        (expected,) = cursor.fetchone()
+        cursor.execute(reset_database.COUNT_SQL)
+        restored = reset_database.parse_counts("\n".join(row[0] for row in cursor.fetchall()))
+    assert restored["django_session"] == restored["usersessions_usersession"] == 1
+    assert expected == restored | {"django_session": 0, "usersessions_usersession": 0}
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(("role", "readable"), [("pg_read_all_data", True), ("pg_monitor", False)])
 def test_runtime_table_privilege_check_uses_each_tables_schema(role: str, readable: bool) -> None:
     query = re.search(
@@ -486,7 +569,7 @@ def test_runtime_table_privilege_check_uses_each_tables_schema(role: str, readab
     assert (missing == []) is readable
 
 
-def test_reset_purges_every_queue_recreates_the_database_and_checks_both_roles(
+def test_reset_purges_every_queue_recreates_the_database_and_checks_all_roles(
     host: Host,
     commands: FakeCommands,
     uploads: dict[str, bytes],
@@ -510,8 +593,9 @@ def test_reset_purges_every_queue_recreates_the_database_and_checks_both_roles(
     applied = commands.calls[commands.index("--single-transaction")]
     assert applied[applied.index("-d") + 1] == "pyracast"
     assert reset_database.ROLE_CHECK_SQL in commands.inputs
-    connect = commands.calls[commands.index("run --rm --no-deps api")]
-    assert connect[-1] == reset_database.CONNECT_CHECK
+    for service in ("api", "links"):
+        connect = commands.calls[commands.index(f"run --rm --no-deps {service}")]
+        assert connect[-1] == reset_database.CONNECT_CHECK
     assert commands.live == {}
     assert host.marker.exists()
     output = capsys.readouterr().out
@@ -833,7 +917,12 @@ def fake_bucket(
 def test_restore_downloads_and_verifies_an_archive_this_host_did_not_prepare(
     host: Host, commands: FakeCommands, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    archived = {"accounts_tenant": 4, "django_migrations": 87}
+    archived = {
+        "accounts_tenant": 4,
+        "django_migrations": 87,
+        "django_session": 3,
+        "usersessions_usersession": 2,
+    }
     fake_bucket(monkeypatch, {FOREIGN_OBJECT: json.dumps(archived).encode()})
     host.marker.parent.mkdir(parents=True)
     host.marker.touch()
@@ -942,10 +1031,15 @@ def test_command_line_reports_refusals_failures_and_the_next_step(
 
 
 CLEANUP_HEADER = "Writing the maintenance marker back and stopping the application again"
-ORDERED_STOPS = [["dispatcher"], ["worker", "background", "notifications"], ["web"], ["api"]]
+ORDERED_STOPS = [
+    ["dispatcher"],
+    ["worker", "background", "links", "notifications"],
+    ["web"],
+    ["api"],
+]
 STOP_POINTS = {
     "dispatcher stop": "dispatcher",
-    "consumer stop": "worker, background, notifications",
+    "consumer stop": "worker, background, links, notifications",
     "web stop": "web",
     "api stop": "api",
 }
@@ -2029,7 +2123,7 @@ def test_abort_after_a_database_change_names_the_step_the_broker_evidence_allows
 
 
 HOLD = "run --rm --no-deps api pyracast hold_after_restore --archive "
-HELD = "Mail and scheduled work are held and every session has ended."
+HELD = "Mail and scheduled work are held."
 RELEASE_TARGET = "c" * 40 + "-fedcba987654"
 
 
@@ -2098,6 +2192,7 @@ def test_a_restore_without_evidence_of_a_quiet_dump_holds_before_it_starts_anyth
     assert checked < held[0] < full_start(commands)
     printed = capsys.readouterr().out
     assert HOLD_RECOVERY in printed
+    assert "Everyone must sign in again." in printed
     assert HELD in printed
     assert not host.marker.exists()
 
@@ -2132,13 +2227,19 @@ def test_only_the_dump_the_installer_took_after_stopping_every_writer_catches_up
 
 
 def test_a_prepared_archive_restored_before_anything_served_catches_up(
-    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     name = prepared(host, uploads)
 
     reset_database.restore(host, name)
 
     assert holds(commands, name) == []
+    printed = capsys.readouterr().out
+    assert "Everyone must sign in again." in printed
+    assert HELD not in printed
 
 
 @pytest.mark.parametrize("archive", ["prepared", "installer"])

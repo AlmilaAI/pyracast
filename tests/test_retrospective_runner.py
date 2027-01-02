@@ -1041,8 +1041,10 @@ def test_the_shared_worker_goes_on_with_the_days_of_a_request_after_one_message(
 
 
 def test_the_phase_without_open_requests_uses_at_most_two_queries(
-    django_assert_max_num_queries: DjangoAssertNumQueries,
+    django_assert_max_num_queries: DjangoAssertNumQueries, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # It looks once an hour, not in every round.
+    monkeypatch.setattr(dispatcher, "dispatch_dollar_rates", lambda _, now: 0)
     actor = MagicMock()
     with django_assert_max_num_queries(2, info="Publishing without open requests"):
         assert publish_background(actor) == 0

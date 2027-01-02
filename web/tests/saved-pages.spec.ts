@@ -659,7 +659,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         read: "Read from the server on Nov 10, 2026, 12:00 GMT+3, 3 hours ago.",
         day: "Plant local time · UTC",
         data: "Forecast data: Nov 10, 2026, 06:00",
-        stale: "Newer forecast data was not available.",
+        stale: "Showing the previous forecast.",
         total: totalText("Forecast", "1.73", "partial estimate"),
         affected: totalText("If the outage ends", "1.20"),
         curve: ", Forecast and If the outage ends. See the interval values",
@@ -674,7 +674,7 @@ const LABELS: Record<Language, Record<string, string>> = {
         read: "Sunucudan okunma: 10 Kas 2026 12:00 GMT+3, 3 saat önce.",
         day: "Santral saati · UTC",
         data: "Tahmin verisi: 10 Kas 2026 06:00",
-        stale: "Daha yeni tahmin verisi alınamadı.",
+        stale: "Önceki tahmin gösteriliyor.",
         total: totalText("Tahmin", "1,73", "kısmi tahmin"),
         affected: totalText("Kesinti biterse", "1,20"),
         curve: ", Tahmin ve Kesinti biterse. Ayrıntılar",
@@ -852,8 +852,8 @@ if (workerState === "figures")
                         );
                         expect(body).toContain(
                             tr
-                                ? "Daha yeni tahmin verisi alınamadı."
-                                : "Newer forecast data was not available.",
+                                ? "Önceki tahmin gösteriliyor."
+                                : "Showing the previous forecast.",
                         );
                         expect(body).not.toContain(
                             tr ? "Kaynak: Tahmin." : "Source: Forecast.",
@@ -1268,7 +1268,7 @@ if (workerState === "figures")
                     }),
                 );
                 expect(body).toContain(
-                    '<p class="mark">Newer forecast data was not available.</p>',
+                    '<p class="mark">Showing the previous forecast.</p>',
                 );
                 expect(body).toContain('<p class="mark">assumed</p>');
                 expect(body).toContain(

@@ -11,10 +11,12 @@ from django.db.migrations.recorder import MigrationRecorder
 
 from pyracast.accounts.stored_secrets import (
     AUTHENTICATORS,
+    outbox_codes,
     readability,
     secret_table_exists,
     stored_secrets,
 )
+from pyracast.links.rotation import link_secrets
 
 
 def creating_migrations(
@@ -43,7 +45,8 @@ def not_created_yet() -> bool:
 
 class Command(BaseCommand):
     help = (
-        "Prove that every stored MFA secret decrypts with the configured keys. A secret table "
+        "Check that the configured keys decrypt every MFA, plant link and outbox secret. "
+        "A secret table "
         "none of whose creating migrations is applied yet holds no secret. Exit 1: a secret is "
         "unreadable or malformed, or the secret table its applied migration created is missing; "
         "exit 2: --require-primary and a secret still needs a fallback key."
@@ -75,6 +78,18 @@ class Command(BaseCommand):
             f"{AUTHENTICATORS}: {counted['primary']} primary, {counted['fallback']} fallback, "
             f"{counted['unreadable']} unreadable"
         )
+        for group, secrets in (("links", link_secrets()), ("outbox", outbox_codes())):
+            totals = Counter[str]()
+            for result, label in secrets:
+                totals[result] += 1
+                if result == "unreadable":
+                    unreadable.append(f"Unreadable: {label}")
+            if totals:
+                self.stdout.write(
+                    f"{group}: {totals['primary']} primary, {totals['fallback']} fallback, "
+                    f"{totals['unreadable']} unreadable"
+                )
+                counted.update(totals)
         if unreadable:
             raise CommandError(
                 "\n".join([*unreadable, "These secrets do not decrypt with the configured keys."]),

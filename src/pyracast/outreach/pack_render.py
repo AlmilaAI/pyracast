@@ -22,7 +22,6 @@ from pyracast.outreach.pack_copy import (
     NON_BINDING_PRICE_NOTE,
     PROVISIONAL_VS_SETTLED_NOTE,
     RECHECKED_NOT_CONFIRMED_NOTE,
-    REVIEW_REACHED_UNCONFIRMED_NOTE,
     SETTLEMENT_CALENDAR_NOTE,
     SETTLEMENT_ONLY_NOTE,
     TIMEZONE_LABEL,
@@ -91,8 +90,6 @@ def _meter_notes(status: MeterStatus) -> list[str]:
     if status != MeterStatus.REALTIME_PROVISIONAL:
         notes.append(SETTLEMENT_ONLY_NOTE)
         notes.append(NO_FALLBACK_FILL_NOTE)
-    if status == MeterStatus.SETTLEMENT_RECHECKED:
-        notes.append(RECHECKED_NOT_CONFIRMED_NOTE)
     return notes
 
 
@@ -163,7 +160,14 @@ def render_evidence_html(pack: EvidencePack) -> str:
             recalculated_days=pack.provenance.recalculated_days,
             missing_days=pack.provenance.missing_forecast_days,
         ),
-        "meter_notes": _meter_notes(pack.provenance.meter_status),
+        "meter_notes": [
+            *_meter_notes(pack.provenance.meter_status),
+            *(
+                (RECHECKED_NOT_CONFIRMED_NOTE,)
+                if pack.provenance.meter_status == MeterStatus.SETTLEMENT_RECHECKED
+                else ()
+            ),
+        ],
     }
     return render_to_string("sales_packs/evidence_pack.html", context)
 
@@ -195,12 +199,6 @@ def render_trial_html(pack: TrialPack) -> str:
         "timezone_label": TIMEZONE_LABEL,
         "meter_badge": METER_STATUS_LABELS[pack.provenance.meter_status],
         "meter_description": METER_STATUS_DESCRIPTIONS[pack.provenance.meter_status],
-        "review_unconfirmed_note": (
-            REVIEW_REACHED_UNCONFIRMED_NOTE
-            if pack.is_review_day_reached
-            and pack.provenance.meter_status != MeterStatus.FINAL_CONFIRMED
-            else ""
-        ),
         "annual_price": format_tr_decimal(be.annual_price_tl, 2),
         "vat_note": vat_note(be.vat_included),
         "capacity_ac": format_tr_decimal(be.capacity_ac_mw, 3) if be.capacity_ac_mw else "",
@@ -241,9 +239,9 @@ def render_trial_html(pack: TrialPack) -> str:
         ),
         "expected_days": format_tr_int(tr.expected_days),
         "on_time_days": format_tr_int(tr.on_time_days),
-        "late_days": format_tr_int(tr.late_days),
-        "missed_days": format_tr_int(tr.missed_days),
-        "recalculated_days": format_tr_int(tr.recalculated_days),
+        "late_days": format_tr_int(tr.late_days) if tr.late_days else "",
+        "missed_days": format_tr_int(tr.missed_days) if tr.missed_days else "",
+        "recalculated_days": format_tr_int(tr.recalculated_days) if tr.recalculated_days else "",
         "declared_stop_hours": format_tr_int(tr.declared_stop_hours),
         "no_stops_note": NO_DECLARED_STOPS_NOTE if tr.declared_stop_hours == 0 else "",
         "paired_days": format_tr_int(tr.paired_days),

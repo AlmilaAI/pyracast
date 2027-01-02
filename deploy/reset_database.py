@@ -28,7 +28,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.backup import OMIT_PAST, ROW_COUNT, compose_command, upload_backup
+from deploy.backup import DUMP_OPTIONS, EXCLUDED_DATA, ROW_COUNT, compose_command, upload_backup
 from deploy.host import LOCAL_HTTPS_PORT, RELEASE_LOCK, open_lock
 from deploy.operations_log import access_token
 
@@ -36,7 +36,7 @@ from deploy.operations_log import access_token
 # behind the gateway, which keeps answering with the maintenance notice.
 STOP_ORDER = (
     ("660", ("dispatcher",)),
-    ("660", ("worker", "background", "notifications")),
+    ("660", ("worker", "background", "links", "notifications")),
     ("30", ("web",)),
     ("100", ("api",)),
 )
@@ -97,6 +97,9 @@ BEGIN
      AND has_table_privilege('pyracast_app', 'public.django_migrations',
                              'INSERT, UPDATE, DELETE, TRUNCATE') THEN
     RAISE EXCEPTION 'pyracast_app can write the migration ledger';
+  END IF;
+  IF current_setting('track_io_timing') <> 'on' THEN
+    RAISE EXCEPTION 'track_io_timing is not on';
   END IF;
 END $$;
 BEGIN;
@@ -230,6 +233,14 @@ class Host:
     @property
     def release_run(self) -> Path:
         return self.marker.with_name("release-run")
+
+    @property
+    def frozen(self) -> Path:
+        return self.marker.with_name("frozen.json")
+
+    @property
+    def frozen_backup(self) -> Path:
+        return self.marker.with_name("frozen-backup.json")
 
     @property
     def session(self) -> Path:
@@ -435,6 +446,11 @@ def release_lock(host: Host) -> Iterator[None]:
         yield
 
 
+def require_no_frozen_database(host: Host) -> None:
+    if host.frozen.exists():
+        raise RefusedError("Release recovery still owns the frozen database.")
+
+
 @contextmanager
 def database_locks(host: Host) -> Iterator[None]:
     """Keeps releases and the one-offs of deploy/one-off.sh away until the command ends."""
@@ -445,6 +461,7 @@ def database_locks(host: Host) -> Iterator[None]:
             "A one-off command still runs; let it end and run the same command again.",
         ),
     ):
+        require_no_frozen_database(host)
         require_no_orphaned_one_off()
         yield
 
@@ -837,10 +854,13 @@ def require_roles(host: Host) -> None:
         "postgres",
         "-At",
         "-c",
-        "SELECT count(*) FROM pg_roles WHERE rolname IN ('pyracast_owner', 'pyracast_app')",
+        "SELECT count(*) FROM pg_roles WHERE rolname IN "
+        "('pyracast_owner', 'pyracast_app', 'pyracast_links')",
     )
-    if present.strip() != "2":
-        raise RefusedError("The roles pyracast_owner and pyracast_app do not both exist.")
+    if present.strip() != "3":
+        raise RefusedError(
+            "The roles pyracast_owner, pyracast_app and pyracast_links must all exist."
+        )
 
 
 def dump_database(host: Host) -> tuple[str, Path]:
@@ -860,9 +880,7 @@ def dump_database(host: Host) -> tuple[str, Path]:
                 "postgres",
                 "-d",
                 "pyracast",
-                "--format=custom",
-                "--compress=zstd:3",
-                OMIT_PAST,
+                *DUMP_OPTIONS,
             ],
             stdout=stream,
             check=True,
@@ -881,16 +899,38 @@ def wait_until_ready(container: str) -> None:
     raise RuntimeError("The throwaway PostgreSQL did not become ready.")
 
 
+THROWAWAY_LABEL = "pyracast.reset"
+
+
+def sweep_throwaways(label: str) -> None:
+    containers = capture(
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
+    ).split()
+    if containers:
+        capture(["docker", "rm", "--force", *containers], timeout=120)
+    volumes = capture(
+        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
+    ).split()
+    if volumes:
+        capture(["docker", "volume", "rm", *volumes], timeout=120)
+
+
 @contextmanager
-def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
+def throwaway_database(host: Host, archive: Path, *, background: bool = False) -> Iterator[str]:
     """The name of a container whose database pyracast is archive's copy, owned by postgres."""
+    label = "pyracast.frozen" if background else THROWAWAY_LABEL
+    sweep_throwaways(label)
     configuration = json.loads(capture([*compose(host), "config", "--format", "json"]))
     image = configuration["services"]["postgres"]["image"]
     container = "pyracast-reset-" + uuid.uuid4().hex
     volume = container + "-data"
     connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
     try:
-        subprocess.run(["docker", "volume", "create", volume], check=True, capture_output=True)
+        subprocess.run(
+            ["docker", "volume", "create", "--label", label, volume],
+            check=True,
+            capture_output=True,
+        )
         subprocess.run(
             [
                 "docker",
@@ -898,10 +938,15 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--detach",
                 "--name",
                 container,
+                "--label",
+                label,
+                "--mount",
+                f"type=bind,source={archive},target=/verify.dump,readonly",
                 "--network",
                 "none",
                 "--memory",
-                "768m",
+                "2g",
+                *(["--cpus=1", "--cpu-shares=128", "--blkio-weight=100"] if background else []),
                 "--pids-limit",
                 "100",
                 "--security-opt",
@@ -913,38 +958,53 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--volume",
                 f"{volume}:/var/lib/postgresql",
                 image,
+                # Only this disposable cluster can lose writes.
+                "postgres",
+                "-c",
+                "fsync=off",
+                "-c",
+                "full_page_writes=off",
+                "-c",
+                "wal_level=minimal",
+                "-c",
+                "max_wal_senders=0",
+                "-c",
+                "maintenance_work_mem=128MB",
+                "-c",
+                "max_parallel_maintenance_workers=0",
             ],
             check=True,
             capture_output=True,
         )
         wait_until_ready(container)
-        with archive.open("rb") as stream:
-            subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "-i",
-                    container,
-                    "pg_restore",
-                    *connection,
-                    "--exit-on-error",
-                    "--single-transaction",
-                    "--no-owner",
-                    "--no-acl",
-                ],
-                stdin=stream,
-                check=True,
-                capture_output=True,
-                timeout=1200,
-            )
+        # Parallel restore needs a seekable file. Only root can read the private host dump.
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                "0",
+                container,
+                "pg_restore",
+                *connection,
+                "--exit-on-error",
+                "--jobs=2" if background else "--jobs=4",
+                "--no-owner",
+                "--no-acl",
+                "/verify.dump",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=1200,
+        )
         yield container
     finally:
         subprocess.run(["docker", "rm", "--force", container], capture_output=True, check=False)
         subprocess.run(["docker", "volume", "rm", volume], capture_output=True, check=False)
 
 
-def verify_archive(host: Host, archive: Path) -> dict[str, int]:
-    with throwaway_database(host, archive) as container:
+def verify_archive(host: Host, archive: Path, *, background: bool = False) -> dict[str, int]:
+    with throwaway_database(host, archive, background=background) as container:
         query = ["docker", "exec", container, "psql", "-X", "-v", "ON_ERROR_STOP=1"]
         connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
         return parse_counts(capture([*query, *connection, "-At", "-c", COUNT_SQL]))
@@ -1041,13 +1101,14 @@ def provision(host: Host) -> None:
 def check_roles(host: Host) -> None:
     step("Checking the owner and runtime roles")
     psql(host, "pyracast", script=ROLE_CHECK_SQL)
-    subprocess.run(
-        [*compose(host), "run", "--rm", "--no-deps", "api", "python", "-c", CONNECT_CHECK],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    for service in ("api", "links"):
+        subprocess.run(
+            [*compose(host), "run", "--rm", "--no-deps", service, "python", "-c", CONNECT_CHECK],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
 
 
 def publish_market_rules(host: Host) -> None:
@@ -1123,6 +1184,7 @@ def start_release(host: Host) -> None:
     identity = host.marker.read_text()
     mark_served(host)
     try:
+        (host.marker.parent / "gateway-maintenance" / "notice.yml").unlink(missing_ok=True)
         subprocess.run(
             [*compose(host), "up", "--detach", "--wait", "--wait-timeout", "180"],
             check=True,
@@ -1258,10 +1320,14 @@ def prepare(host: Host) -> None:
         digest = file_sha256(archive)
         step(f"Uploading gs://{host.bucket}/{name}")
         upload_backup(host.bucket, name, archive)
-        live = table_counts(host)
+        expected = {
+            table: 0 if table in EXCLUDED_DATA else rows
+            for table, rows in table_counts(host).items()
+        }
         step("Restoring the archive into a throwaway PostgreSQL")
-        require_equal_counts(live, verify_archive(host, archive), "Live and restored")
-        record = Record(object=name, sha256=digest, counts=live)
+        restored = verify_archive(host, archive)
+        require_equal_counts(expected, restored, "Live and restored")
+        record = Record(object=name, sha256=digest, counts=restored)
         save_record(host, record)
         save_session(
             host,
@@ -1307,6 +1373,7 @@ def serve_current_release(host: Host) -> None:
 
 def abort(host: Host) -> None:
     with release_lock(host):
+        require_no_frozen_database(host)
         require_unchanged_database(host)
         require_current_broker(host, current_session(host))
         withdraw_release_run(host)
@@ -1340,7 +1407,7 @@ def reset(host: Host, name: str) -> None:
         save_session(host, dataclasses.replace(session, replaced=True))
         recreate_database(host)
         check_roles(host)
-    print("\nDatabase pyracast is empty, provisioned and reachable by both roles.")
+    print("\nDatabase pyracast is empty, provisioned and reachable by both runtime roles.")
     print(f"The marker {host.marker} stays: the site is down until the next release.")
     print("Next: redeploy main. In GitHub, Actions, run CI on main, which rebuilds its images.")
     print("The marker holds back its automatic Release; once that ends, run Release on main.")
@@ -1440,9 +1507,10 @@ def restore(host: Host, name: str) -> None:
         start_release(host)
         end_session(host)
     print(f"\n{name} is restored and the previous release serves again; the marker is removed.")
+    print("Everyone must sign in again.")
     if held is not None:
         print(
-            f"{held}\nMail and scheduled work are held and every session has ended. "
+            f"{held}\nMail and scheduled work are held. "
             "Lift the hold as 'Restore a backup' in the deployment guide says."
         )
 

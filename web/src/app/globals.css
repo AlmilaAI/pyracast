@@ -967,6 +967,9 @@ button.capacity-row:hover {
 .capacity-layout-facts > div {
     min-width: 0;
 }
+.capacity-layout-facts + .form-grid {
+    margin-top: var(--space-4);
+}
 .capacity-layout-facts > .capacity-layout-wide {
     grid-column: 1 / -1;
 }
@@ -2886,6 +2889,19 @@ details details {
 .member-removal-question {
     overflow-wrap: anywhere;
     font-weight: 650;
+}
+.unreachable-title {
+    overflow-wrap: anywhere;
+}
+.whole {
+    white-space: nowrap;
+}
+.unreachable-unlist {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
+    margin-top: var(--space-2);
 }
 .workspace-member .field-hint {
     display: block;

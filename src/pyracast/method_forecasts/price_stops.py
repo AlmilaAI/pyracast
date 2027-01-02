@@ -1,16 +1,22 @@
+import logging
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from itertools import zip_longest
+from typing import Any
 
-from django.db import connection
+from django.db import connection, transaction
 
+from pyracast.background.failures import log_failure
 from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.market_rules.register import Entry, on_day, timeline
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, SellerKind
+from pyracast.plants.offer import TICK, HourlyOffer, Sale, SaleCurve
+from pyracast.plants.plan_source import MarketGate, gate_window
+from pyracast.plants.regime import paid_market_price, plant_regime, with_latest_regime
 from pyracast.solar import daylight_window
 
 from .price_stop_inputs import (
@@ -21,6 +27,7 @@ from .price_stop_inputs import (
     Payment,
     Price,
     Prices,
+    Register,
     inputs,
     is_market_paid,
     prices,
@@ -38,11 +45,15 @@ from .price_stop_limits import (
 )
 from .price_stop_rule import (
     LAG,
+    OFFERS_FROM,
+    Auto,
+    Basis,
     Decision,
     Evidence,
     History,
     Limit,
     Mode,
+    Off,
     is_called,
 )
 
@@ -260,3 +271,138 @@ def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
                         ),
                     )
         return PastStops(told, seen, data)
+
+
+def sale_curve(decision: Decision, bounds: tuple[Decimal, Decimal] | None) -> SaleCurve | None:
+    limit = decision.limit
+    if limit is None or bounds is None:
+        return None
+    floor, ceiling = bounds
+    # Only the fee permits running at equality. Adjacent ticks leave no cheaper
+    # price where linear interpolation could sell even part of the hour.
+    first = (
+        limit.quantize(TICK, rounding=ROUND_CEILING)
+        if decision.reason == Basis.FEE
+        else limit.quantize(TICK, rounding=ROUND_FLOOR) + TICK
+    )
+    first = max(floor, first)
+    levels = tuple(
+        sorted(p for p in {floor, first - TICK, first, ceiling} if floor <= p <= ceiling)
+    )
+    return SaleCurve(first, levels)
+
+
+def _offer_modes(data: Inputs, day: date, now: datetime, simulated: bool) -> tuple[Mode, ...]:
+    if simulated:
+        # As for past stops, keep only prices refused both at filing and at midnight.
+        return tuple(dict.fromkeys((mode_at_filing(data, day), mode_on(data, day))))
+    gate = gate_window(MarketGate.SALE, day).deadline
+    choice = data.choice_before(min(now + datetime.resolution, gate))
+    return (choice.mode if choice else Auto(),)
+
+
+def _offer_dates(
+    plant: Plant, days: Collection[date], simulated: Collection[date] = ()
+) -> list[date]:
+    regime = plant_regime(plant)
+    dates = [day for day in days if day >= OFFERS_FROM or day in simulated]
+    if not regime or not any(paid_market_price(regime[1], day) for day in dates):
+        return []
+    return dates
+
+
+def day_ahead_sales(
+    plant: Plant, days: Collection[date], now: datetime, simulated: Collection[date] = ()
+) -> dict[date, Sale]:
+    dates = _offer_dates(plant, days, simulated)
+    if not dates:
+        return {}
+    with transaction.atomic():
+        return _sales(plant, dates, now, simulated)
+
+
+def _sales(
+    plant: Plant, dates: Collection[date], now: datetime, simulated: Collection[date] = ()
+) -> dict[date, Sale]:
+    data = inputs(plant, now)
+    terms: dict[date, Payment] = {}
+    modes: dict[date, tuple[Mode, ...]] = {}
+    for day in dates:
+        term = term_on(data, day)
+        if term is None or not is_market_paid(term):
+            continue
+        choices = _offer_modes(data, day, now, day in simulated)
+        if not any(isinstance(mode, Off) for mode in choices):
+            terms[day], modes[day] = term, choices
+    if not terms:
+        return {}
+    data = replace(data, register=Register(now, simulated, sale=True))
+    learning = {
+        day: next((m for m in choices if isinstance(m, Auto)), choices[0])
+        for day, choices in modes.items()
+    }
+    known, learned = learned_before(data, terms, now, learning)
+    sales = {}
+    for day, term in terms.items():
+        bounds = _bounds(timeline(data.register.known_for(day)), day)
+        curves = [
+            sale_curve(decision_on(day, data, term, learned[day], mode), bounds)
+            for mode in modes[day]
+        ]
+        if None in curves:
+            continue
+        curve = min((c for c in curves if c is not None), key=lambda c: c.minimum)
+        final = known[day].hours
+        valid = all(curve.levels[0] <= p.value <= curve.levels[-1] for p in final)
+        sales[day] = Sale(
+            curve,
+            {p.start: p.value for p in final} if valid else {},
+            term.seller == SellerKind.AGGREGATOR,
+            not term.grid_level,
+        )
+    return sales
+
+
+def _another_seller(plant: Plant, day: date) -> bool:
+    others = (
+        Plant.objects.active().filter(region__tenant_id=plant.region.tenant_id).exclude(pk=plant.pk)
+    )
+    return any(
+        paid_market_price(regime[1], day)
+        for other in with_latest_regime(others).only("pk")
+        if (regime := plant_regime(other))
+    )
+
+
+@contextmanager
+def _optional_offer(plant: Plant) -> Iterator[None]:
+    try:
+        yield
+    except Exception as error:
+        log_failure(logging.getLogger(__name__), "hourly_offer_failed", error, plant_id=plant.pk)
+
+
+def comparison_sales(
+    plant: Plant, days: Collection[date], now: datetime, simulated: Collection[date]
+) -> dict[date, Sale]:
+    sales: dict[date, Sale] = {}
+    with _optional_offer(plant):
+        sales = day_ahead_sales(plant, days, now, simulated)
+    return sales
+
+
+def safe_hourly_offer(
+    plant: Plant, day: date, now: datetime, result: Mapping[str, Any], *, mail: bool = False
+) -> HourlyOffer | None:
+    window = gate_window(MarketGate.SALE, day)
+    if not window.window_start <= now < window.deadline:
+        return None
+    with _optional_offer(plant):
+        if not _offer_dates(plant, (day,)):
+            return None
+        with transaction.atomic():
+            sale = _sales(plant, (day,), now).get(day)
+            if sale:
+                upload = not mail and not sale.aggregated and not _another_seller(plant, day)
+                return sale.curve.offer(day, result, upload=upload, grid_unknown=sale.grid_unknown)
+    return None

@@ -18,7 +18,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.db import transaction
-from django.test import Client
+from django.test import Client, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver
 from openpyxl import load_workbook
 
@@ -29,6 +29,7 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request, submit_production
 from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import Member
+from pyracast.links.makers.fusionsolar import HOSTS
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -80,6 +81,41 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "expires",
+    "firm",
+    "installer_site",
+    "installer_delivery",
+    "list_expired",
+    "installer_until",
+    "location",
+    "url",
+    "withdraw",
+    "came_back",
+    "changed_to",
+    "decision",
+    "entry_id",
+    "mailed",
+    "only_reader_of",
+    "returned",
+    "returned_on",
+    "next_attempt",
+    "missing",
+    "account",
+    "accounts",
+    "capacity_kwp",
+    "deadline",
+    "failure",
+    "host",
+    "hosts",
+    "last",
+    "link",
+    "owned",
+    "phase",
+    "plant_links",
+    "restricted",
+    "site",
+    "station",
+    "step",
     "capacity_mw",
     "company_name",
     "format",
@@ -136,6 +172,11 @@ CUSTOMER_FIELDS = {
     "increase_percent",
     "is_final",
     "is_partial_month",
+    "final_plan_mwh",
+    "imbalance_hours",
+    "kupst_hours",
+    "kupst_lower_bound",
+    "kupst_plan",
     "kupst_tl",
     "month",
     "month_end",
@@ -156,6 +197,7 @@ CUSTOMER_FIELDS = {
     "per_interval",
     "gap_mwh",
     "zero_price",
+    "rejected_price",
     "zero_price_hours",
     "worst_forecast",
     "worst_plan",
@@ -190,6 +232,12 @@ CUSTOMER_FIELDS = {
     "runs",
     "tl",
     "expected_stamp",
+    "offer",
+    "grid_unknown",
+    "upload",
+    "minimum",
+    "levels",
+    "lots",
     "figure_stamp",
     "full_stop",
     "label",
@@ -273,6 +321,21 @@ CUSTOMER_FIELDS = {
     "required_meter_days",
     "storage_present",
     "support",
+    "support_loss",
+    "support_pending",
+    "support_billing",
+    "plan_tl",
+    "forecast_tl",
+    "difference_tl",
+    "plan_only_hours",
+    "plan_only_tl",
+    "total_tl",
+    "priced_hours",
+    "plan_mwh",
+    "candidate_mwh",
+    "lower_bound",
+    "support_price",
+    "support_price_unit",
     "visit_id",
     "editing",
     "support_changed_at",
@@ -813,6 +876,9 @@ PROVIDER_NAMES = sorted(
             "Open-Meteo",
             "openmeteo",
             "Solcast",
+            "FusionSolar",
+            "Huawei",
+            "Energy Orb",
             "DWD",
             "MTG",
             "ICON",
@@ -1115,6 +1181,7 @@ def _private_stages() -> dict[str, object]:
 
 
 @pytest.mark.django_db(transaction=True)
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> None:
     read = series_reads
     system = read.system
@@ -1200,7 +1267,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 36
+    assert len(routes) == 38
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1277,6 +1344,10 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                     content = response.content.decode()
                     keys = set(_keys(data))
                     strings = set(_json_strings(data))
+                    if route.endswith("/links/"):
+                        # The administrator chooses the maker's regional endpoint.
+                        assert set(data["hosts"]) <= HOSTS
+                        strings -= set(data["hosts"])
                 if disclosures := _confidentiality_hits(content, keys, strings, surface):
                     hits[surface] = disclosures
 
@@ -1294,6 +1365,11 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                 if forecast_section.get("publishedSource") == "EPİAŞ":
                     forecast_section.pop("publishedSource")
                 data = {**data, "Forecast": forecast_section}
+            if catalog.name == "workspace.json":
+                data["Connections"] = {
+                    key: value.replace("FusionSolar", "")
+                    for key, value in data["Connections"].items()
+                }
             if disclosures := _confidentiality_hits(
                 content, set(_keys(data)), set(_json_strings(data)), surface
             ):

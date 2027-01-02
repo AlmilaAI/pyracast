@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from email.message import Message
 from pathlib import Path
 from typing import Any
+from wsgiref.simple_server import make_server
 
 import pytest
 from django.contrib.auth.models import User
@@ -191,7 +192,7 @@ def oversized_body_refusal(monkeypatch: pytest.MonkeyPatch, accept: str) -> Any:
 
 
 def gateway_answer(path: str, accept: str) -> Any:
-    server = maintenance.server("127.0.0.1", 0)
+    server = make_server("127.0.0.1", 0, maintenance.application)
     thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
@@ -1113,6 +1114,7 @@ def test_csrf_refusal_on_a_provider_navigation_returns_to_the_sign_in_callback(p
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 @pytest.mark.parametrize("mode", ["navigate", "cors"])
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> None:
     client = Client(enforce_csrf_checks=True)
     client.force_login(User.objects.create_user(username="person"))
@@ -1132,6 +1134,12 @@ def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> N
         )
         json_body = response["Content-Type"] == "application/json"
         refusals[path] = (response.status_code, response.json() if json_body else None)
+    # This public capability ignores the session even when a signed-in browser sends cookies.
+    installer = refusals.pop("/api/installer/")
+    assert installer == (
+        404,
+        {"code": "not_found", "message": CASES["not_found"].tr},
+    )
     assert len(refusals) > 30
     expected = (403, {"code": "csrf_failed", "message": CASES["csrf_failed"].tr})
     assert {path: refusal for path, refusal in refusals.items() if refusal != expected} == {}

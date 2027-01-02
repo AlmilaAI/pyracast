@@ -405,12 +405,14 @@ function HourTable({ tableRef, hours, series, label, time }: TableProps) {
 
 export function ForecastIntervals({
     view,
+    sale,
     names,
     time,
     timezone,
     tableRef,
 }: {
     view: DayView;
+    sale?: { start: number; lots: number[] };
     names: FigureNames;
     time: (value: string) => string;
     timezone: string;
@@ -423,6 +425,15 @@ export function ForecastIntervals({
     // The quarters open inside their hour, which only the stacked table has room for.
     const aligned = wide && !hours.some((hour) => hour.quarters);
     const series = useSeries(view, names);
+    if (sale)
+        series.push({
+            key: "sale",
+            label: t("offerLots"),
+            hour: ({ startMs }) =>
+                sale.lots[(startMs - sale.start) / 3_600_000],
+            total: sale.lots.reduce((sum, value) => sum + value, 0),
+            isMissing: () => false,
+        });
     const Table = aligned ? AlignedTable : HourTable;
     return (
         <>

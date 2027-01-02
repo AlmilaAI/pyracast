@@ -68,7 +68,7 @@ def unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant(
+def test_the_failure_notice_speaks_of_itself_and_links_to_the_plant(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     unavailable(monkeypatch)
@@ -79,15 +79,13 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
     region = reminder.schedule.region
     subject, sentence, action = {
         "en": (
-            "Kayseri solar park: no forecast for Wed 11 Nov",
-            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
-            "by 15:25.",
+            "Kayseri solar park: no forecast for Wed 11 Nov in this email",
+            "This email has no forecast for tomorrow; the latest is in Pyracast.",
             "Open plant in Pyracast:",
         ),
         "tr": (
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini henüz yok",
-            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
-            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
+            "Kayseri solar park: bu e-postada 11 Kas\u0131m Çarşamba tahmini yok",
+            "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te.",
             "Santrali Pyracast'te aç:",
         ),
     }[language]
@@ -108,12 +106,13 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
         (
             "forecast",
             "en",
-            "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace",
+            "Kayseri solar park: no forecast for Wed 11 Nov in this email · Footer workspace",
         ),
         (
             "unavailable",
             "tr",
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini henüz yok · Footer workspace",
+            "Kayseri solar park: bu e-postada 11 Kas\u0131m Çarşamba tahmini yok · "
+            "Footer workspace",
         ),
     ],
 )

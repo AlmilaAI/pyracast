@@ -29,7 +29,7 @@ Workspaces, final deletions and their record: [console-deletion.md](console-dele
    Purge detaches [private comparisons](platform-console.md) without disabling released links.
 4. **Empty test plant (`plant_reset.py`):** deletes production, outages, forecasts and
    forecast emails in one transaction using `_delete_plant_records`, while preserving the
-   plant, facts, EIC connection, users, history and shared weather.
+   plant, facts, EIC and maker connections, users, history and shared weather.
 
 ## Must hold
 
@@ -45,7 +45,7 @@ Workspaces, final deletions and their record: [console-deletion.md](console-dele
   within a week, a workspace's with its plants', and resends the purge warning
   ([backups](host-supervision-and-alerting.md#backups)).
 - **Purge atomicity and privacy:** a forgotten child table fails at commit on a deferred
-  foreign key ([ARCHITECTURE.md](../ARCHITECTURE.md#database)). Purge scrubs addresses and
+  foreign key ([DATABASE.md](../DATABASE.md)). Purge scrubs addresses and
   links from notices while preserving transmission outcomes; a live forecast sender defers
   deletion of its plant until it finishes or disconnects. Purge never waits on
   `purge_warning.py`, and mail already in flight keeps its lease for the original sender.

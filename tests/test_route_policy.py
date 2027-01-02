@@ -75,6 +75,7 @@ PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL, DIRECT_ADMIN, FEED = (
     REFUSED_ROWS,
     SUBMISSION,
     PLANT_SEARCH,
+    INSTALLER,
     INVITATION,
     FEED_READ,
     PROOF_REQUEST,
@@ -87,6 +88,7 @@ PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL, DIRECT_ADMIN, FEED = (
     "refused_rows",
     "submission",
     "plant_search",
+    "installer",
     "invitation",
     "feed_read",
     "proof_request",
@@ -118,12 +120,17 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": (PERSONAL, None)},
     TENANT + "change-requests/seen/": {"POST": (PERSONAL, None)},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": (PERSONAL, None)},
+    "api/installer/": {"POST": (PUBLIC, INSTALLER)},
+    TENANT + "links/installer/": {"POST": (DIRECT_ADMIN, SUBMISSION)},
+    TENANT + "links/": {"GET": (DIRECT_ADMIN, None), "POST": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "feed-tokens/": {"GET": (DIRECT_ADMIN, None), "POST": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "invitations/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
+    TENANT + "unreachable-addresses/": {"GET": (ADMIN, None)},
+    TENANT + "unreachable-addresses/<int:entry_id>/": {"POST": (ADMIN, None)},
     TENANT + "terms/": {"POST": (ADMIN, None)},
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
@@ -236,12 +243,17 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": NOT_FOUND},
     TENANT + "change-requests/seen/": {"POST": OK},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": NOT_FOUND},
+    "api/installer/": {"POST": NOT_FOUND},
+    TENANT + "links/installer/": {"POST": INVALID},
+    TENANT + "links/": {"GET": OK, "POST": INVALID},
     TENANT + "feed-tokens/": {"GET": OK, "POST": INVALID},
     TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (401, "not_authenticated")},
     TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": INVALID},
     TENANT + "invitations/": {"GET": OK, "POST": INVALID},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (400, "invitation_unavailable")},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (400, "invitation_unavailable")},
+    TENANT + "unreachable-addresses/": {"GET": OK},
+    TENANT + "unreachable-addresses/<int:entry_id>/": {"POST": INVALID},
     TENANT + "terms/": {"POST": INVALID},
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
@@ -375,6 +387,7 @@ def client_for(role: str, tenant_id: int, admin: User) -> Client:
     ("route", "method"),
     [(route, method) for route, methods in POLICIES.items() for method in methods],
 )
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     system = make_system()
     plant = create_plant(
@@ -390,6 +403,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         (
             "request_id",
             "invitation_id",
+            "entry_id",
             "token_id",
             "user_id",
             "incident_id",
@@ -624,6 +638,7 @@ def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | 
     ]
     + [(PLANT + "export/", "HEAD"), (PLANT + "performance/export/", "HEAD")],
 )
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_only_while_editing(
     route: str,
     method: str,
@@ -643,6 +658,7 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
             (
                 "request_id",
                 "invitation_id",
+                "entry_id",
                 "token_id",
                 "user_id",
                 "incident_id",

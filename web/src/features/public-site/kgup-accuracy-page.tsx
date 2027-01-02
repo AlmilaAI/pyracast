@@ -1,23 +1,36 @@
 import type { Language } from "@/i18n/language";
 import { MISSING } from "@/lib/format/number";
 import { formatDay, shiftDay } from "@/lib/format/time";
-import { kgupAccuracyPath } from "@/lib/kgup-accuracy-metadata";
+import {
+    kgupAccuracyPath,
+    kgupAccuracyText,
+} from "@/lib/kgup-accuracy-metadata";
+import { siteName, siteOrigin } from "@/lib/public-metadata";
+import { tryRequestBundle } from "@/lib/content/request";
+import {
+    hasTurkishMethodologyGuide,
+    methodologyPath,
+    turkishMethodologyPath,
+} from "@/lib/methodology-metadata";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
 import type { AccuracyFile } from "@/lib/kgup-accuracy-file";
 import {
     accuracyFrom,
     accuracyGroups,
+    dayRange,
+    errorReduction,
+    utc,
     type Accuracy,
     type AccuracyMonth,
 } from "./kgup-accuracy";
+import { AccuracyDays } from "./kgup-accuracy-days";
 import { AccuracyChart } from "./kgup-accuracy-chart";
+import { dateLocales } from "./date-locales";
 import { kgupAccuracyCopy } from "./kgup-accuracy-copy";
 import styles from "./kgup-accuracy.module.css";
 import { SiteShell } from "./site-shell";
+import { StructuredData } from "./structured-data";
 
-const utc = (day: string) => new Date(`${day}T00:00:00Z`);
-// Day before month in both languages, as elsewhere on the site.
-const dateLocales = { tr: "tr", en: "en-GB" } as const;
 // A share of AC power read as energy: 7 % is 0.7 MWh in each hour of such a plant.
 const exampleMegawatts = 10;
 
@@ -29,15 +42,6 @@ function percentOf(language: Language) {
     });
     return (share: number | null) =>
         share === null ? MISSING : format.format(share);
-}
-
-function dayRange(language: Language, first: string, last: string) {
-    return new Intl.DateTimeFormat(dateLocales[language], {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-        timeZone: "UTC",
-    }).formatRange(utc(first), utc(last));
 }
 
 function monthLabel(
@@ -70,12 +74,23 @@ function Meaning({
 
 type Shown = { language: Language; accuracy: Accuracy };
 
+async function methodPathOf(language: Language) {
+    if (language === "en") return methodologyPath;
+    return hasTurkishMethodologyGuide(await tryRequestBundle())
+        ? turkishMethodologyPath
+        : null;
+}
+
 function Totals({ language, accuracy: { totals } }: Shown) {
     const copy = kgupAccuracyCopy(language);
     const percent = percentOf(language);
     const energy = new Intl.NumberFormat(language, {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
+    });
+    const change = new Intl.NumberFormat(language, {
+        style: "percent",
+        signDisplay: "exceptZero",
     });
     return (
         <table className={styles.totals} aria-labelledby="accuracy-result">
@@ -84,7 +99,10 @@ function Totals({ language, accuracy: { totals } }: Shown) {
                     <td />
                     <th scope="col">{copy.model}</th>
                     <th scope="col">{copy.plan}</th>
-                    <th scope="col">{copy.closer}</th>
+                    <th scope="col">
+                        {copy.closer}
+                        <span>{copy.errorChange}</span>
+                    </th>
                 </tr>
             </thead>
             {(["ofAcPower", "ofOutput"] as const).map((measure) => (
@@ -118,6 +136,11 @@ function Totals({ language, accuracy: { totals } }: Shown) {
                             ))}
                             <td>
                                 <strong>{`${modelCloser}/${plants}`}</strong>
+                                {errors[measure].change !== null && (
+                                    <span>
+                                        {change.format(errors[measure].change)}
+                                    </span>
+                                )}
                             </td>
                         </tr>
                     ))}
@@ -181,7 +204,11 @@ function MonthTable({
     );
 }
 
-function Result({ language, accuracy }: Shown) {
+function Result({
+    language,
+    accuracy,
+    methodPath,
+}: Shown & { methodPath: string | null }) {
     const copy = kgupAccuracyCopy(language);
     const {
         calculatedOn,
@@ -189,13 +216,10 @@ function Result({ language, accuracy }: Shown) {
         lastDay,
         afterPrices,
         lowPriceStops,
-        learnedFromSettledOutput,
         recordedOutages,
-        weatherArrivalProven,
         yekListYear,
         plantsCompared,
         plantsWithPublicOutput,
-        outputInTheDark,
     } = accuracy;
     return (
         <section className={styles.result} aria-labelledby="accuracy-result">
@@ -210,12 +234,13 @@ function Result({ language, accuracy }: Shown) {
                     sentences={[
                         copy.modelMeaning,
                         afterPrices && copy.lastBeforePlan,
-                        learnedFromSettledOutput && copy.settledLearning,
-                        !weatherArrivalProven && copy.weatherArrival,
                         recordedOutages && copy.recordedOutages,
                     ]}
                 />
-                <Meaning term={copy.plan} sentences={[copy.planMeaning]} />
+                <Meaning
+                    term={copy.plan}
+                    sentences={[copy.planMeaning, copy.planUpdates]}
+                />
             </dl>
             <a className={styles.action} href={proofRequestPath(language)}>
                 {copy.action}
@@ -235,19 +260,15 @@ function Result({ language, accuracy }: Shown) {
                             plantsWithPublicOutput,
                         ),
                         copy.groupMeaning(yekListYear),
-                        outputInTheDark.days > 0 &&
-                            copy.outputInTheDark(
-                                outputInTheDark.plants,
-                                outputInTheDark.days,
-                            ),
                     ]}
                 />
-                <Meaning
-                    term={copy.source}
-                    sentences={[
-                        copy.sourceMeaning(formatDay(language, calculatedOn)),
-                    ]}
-                />
+                <div>
+                    <dt>{copy.source}</dt>
+                    <dd>
+                        {copy.sourceMeaning(formatDay(language, calculatedOn))}{" "}
+                        {methodPath && <a href={methodPath}>{copy.method}</a>}
+                    </dd>
+                </div>
             </dl>
         </section>
     );
@@ -294,7 +315,39 @@ function Monthly({ language, accuracy: { monthly, errorTicks } }: Shown) {
     );
 }
 
-export function KgupAccuracyPage({
+function AccuracyData({
+    language,
+    file,
+}: {
+    language: Language;
+    file: AccuracyFile;
+}) {
+    const { title, description } = kgupAccuracyText(language, file);
+    return (
+        <StructuredData
+            data={{
+                "@type": "Dataset",
+                name: title,
+                description,
+                url: siteOrigin + kgupAccuracyPath(language),
+                inLanguage: language,
+                temporalCoverage: `${file.total.first_day}/${file.total.last_day}`,
+                spatialCoverage: { "@type": "Place", name: "Türkiye" },
+                dateModified: file.calculated_on,
+                isAccessibleForFree: true,
+                isBasedOn: "https://seffaflik.epias.com.tr/",
+                creator: {
+                    "@type": "Organization",
+                    "@id": `${siteOrigin}/#organization`,
+                    name: siteName,
+                    url: `${siteOrigin}/`,
+                },
+            }}
+        />
+    );
+}
+
+export async function KgupAccuracyPage({
     language,
     file,
 }: {
@@ -303,20 +356,65 @@ export function KgupAccuracyPage({
 }) {
     const copy = kgupAccuracyCopy(language);
     const accuracy = accuracyFrom(file);
+    const reduction = errorReduction(file.total, language)?.short;
     return (
         <SiteShell
             language={language}
             page="kgup-accuracy"
             currentPath={kgupAccuracyPath(language)}
         >
+            <AccuracyData language={language} file={file} />
             <main id="main-content" tabIndex={-1} className={styles.page}>
                 <header>
                     <p>{copy.audience}</p>
                     <h1>
-                        {copy.heading} <em>{copy.headingAccent}</em>
+                        {copy.heading(
+                            accuracy.modelCloser,
+                            accuracy.plantsCompared,
+                        )}{" "}
+                        <em>{copy.headingAccent}</em>
                     </h1>
                 </header>
-                <Result language={language} accuracy={accuracy} />
+                {(file.days || reduction) && (
+                    <section
+                        className={styles.daily}
+                        aria-labelledby="accuracy-daily"
+                    >
+                        <div>
+                            <h2 id="accuracy-daily">
+                                {reduction ?? copy.daily}
+                            </h2>
+                            <p>{copy.sum}</p>
+                        </div>
+                        {file.days && (
+                            <>
+                                <p>
+                                    {reduction && <span>{copy.daily} · </span>}
+                                    {dayRange(
+                                        language,
+                                        accuracy.firstDay,
+                                        accuracy.lastDay,
+                                    )}{" "}
+                                    · {file.days.length}{" "}
+                                    {language === "en" && file.days.length === 1
+                                        ? "day"
+                                        : copy.days}{" "}
+                                    · EPİAŞ
+                                </p>
+                                <AccuracyDays
+                                    language={language}
+                                    label={copy.daily}
+                                    days={file.days}
+                                />
+                            </>
+                        )}
+                    </section>
+                )}
+                <Result
+                    language={language}
+                    accuracy={accuracy}
+                    methodPath={await methodPathOf(language)}
+                />
                 <Monthly language={language} accuracy={accuracy} />
             </main>
         </SiteShell>

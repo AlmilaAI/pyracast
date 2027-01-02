@@ -123,8 +123,9 @@ def _reason_label(reason: DayReason | None) -> str | None:
         DayReason.FORECAST_NOT_AVAILABLE: _("No forecast"),
         DayReason.INCOMPLETE_OR_INVALID_DAY: _("Production missing"),
         DayReason.INVALID_FORECAST_DATA: _("Data unusable"),
+        DayReason.MISSING_PRICE: _("Price pending"),
         DayReason.PRODUCTION_NOT_IN_YET: _("Production not in yet"),
-        DayReason.FORECAST_UPDATE_FAILED: _("Forecast update failed."),
+        DayReason.FORECAST_UPDATE_FAILED: _("The forecast update was not completed."),
         DayReason.FORECAST_UPDATING: _("Updating"),
         DayReason.CURTAILED: _("Curtailed"),
     }
@@ -483,7 +484,7 @@ def _day_rows(
                         None,
                         (
                             (
-                                _("Forecast update failed.")
+                                _("The forecast update was not completed.")
                                 if day_row.forecast_update_state == "failed"
                                 else _("Updating")
                             )

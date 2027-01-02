@@ -42,6 +42,9 @@ type ScopedMail = WithAnnotations[OutboundMail, MailScope]
 
 
 WORKSPACE_KINDS = (*EVENT_MAIL, Kind.WORKSPACE_INVITATION)
+# Only installer requests have a subject among account connection mails.
+INSTALLER_MAIL = Q(kind=Kind.ACCOUNT_CONNECTED, context__has_key="subject_id")
+WORKSPACE_MAIL = Q(kind__in=WORKSPACE_KINDS) | INSTALLER_MAIL
 WAITING_OUTBOUND = (OutboundMailStatus.PENDING, OutboundMailStatus.RETRY)
 
 
@@ -56,10 +59,10 @@ class MailTier(IntEnum):
     INTERNAL_NOTICE = 6
 
 
-def mail_tier(kind: str, *, internal: bool = False) -> MailTier:
+def mail_tier(kind: str, *, internal: bool = False, installer: bool = False) -> MailTier:
     if kind in WAITING_ACCOUNT_MAIL:
         return MailTier.WAITING_ACCOUNT
-    if kind not in WORKSPACE_KINDS:
+    if kind not in WORKSPACE_KINDS and not installer:
         return MailTier.PERSONAL_MAIL
     return MailTier.INTERNAL_NOTICE if internal else MailTier.CUSTOMER_NOTICE
 
@@ -90,6 +93,7 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                 output_field=BigIntegerField(),
             ),
             workspace_key=Case(
+                When(INSTALLER_MAIL, then=Cast(KT("context__provider"), BigIntegerField())),
                 When(kind=Kind.WORKSPACE_INVITATION, then=F("invitation__tenant_id")),
                 When(kind__in=PLANT_NOTICE_MAIL, then=F("tenant_id")),
                 When(
@@ -102,7 +106,9 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                     kind=Kind.ZERO_PRICE_HOURS,
                     then=Subquery(Plant.objects.filter(pk=subject).values("region__tenant_id")),
                 ),
-                When(kind=Kind.FIRST_EMAIL_STEP, then=F("event_key")),
+                When(
+                    kind__in=(Kind.FIRST_EMAIL_STEP, Kind.ADDRESS_UNREACHABLE), then=F("event_key")
+                ),
                 When(
                     kind__in=(Kind.FORECAST_RECIPIENT_STOPPED, Kind.FORECAST_STOP_CONFIRMATION),
                     then=Subquery(

@@ -31,6 +31,7 @@ from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.morning_work import SlotStatus
 from tests.support.deferrals import reset_deferrals
 from tests.support.delivery_health import health_count
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
@@ -52,8 +53,8 @@ SHORT = f"{READ_LIMIT.seconds}s"
 ISSUED = SLOT - 15 * MINUTE
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 UNCHECKED = {
-    "en": "Outages entered or changed after 08:40 could not be checked.",
-    "tr": "08:40 sonras\u0131nda girilen veya değiştirilen kesintiler kontrol edilemedi.",
+    "en": "Outage records were last checked at 08:40.",
+    "tr": "Kesinti kay\u0131tlar\u0131 en son 08:40 itibar\u0131yla kontrol edildi.",
 }
 FOLLOWS = {
     "en": "If the forecast changes, a new email follows.",
@@ -192,7 +193,7 @@ def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email
     with revoked(OUTAGES), connection.execute_wrapper(watch):
         assert _dispatch(m, SLOT, at("09:06"), 3 * MINUTE) == ["09:06"]
     assert reads == []
-    assert "Could not update." in str(mail.outbox[0].body)
+    assert "; the update was not completed." in str(mail.outbox[0].body)
 
 
 def test_a_stop_ended_during_the_fault_follows_as_an_update(morning: Morning) -> None:
@@ -260,6 +261,22 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert (row.gate, row.status, row.method_issue_id) == ("", "sent", issued.pk)
 
 
+def test_an_outage_left_out_is_never_called_included_beside_it(morning: Morning) -> None:
+    m = morning
+    m.outage(at("08:00"), effect="unknown")
+    _publish(m)
+    with revoked(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
+
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    cells = " ".join(str(cell.value) for cell in attached_sheet(message)["A"] if cell.value)
+    for said in (str(message.body), str(message.alternatives[0][0]), cells):
+        assert "outage of unknown effect is not included." in said
+        assert UNCHECKED["en"] in said
+        assert "ncludes" not in said
+
+
 def test_a_high_level_does_not_hold_the_email_while_the_outages_cannot_be_read(
     morning: Morning,
 ) -> None:
@@ -299,7 +316,7 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
     ("due", "partial", "said"),
     [
         pytest.param("16:00", False, "", id="after-the-last-update"),
-        pytest.param("09:00", True, "If it is completed, a new email follows by", id="incomplete"),
+        pytest.param("09:00", True, "If it is completed by", id="incomplete"),
     ],
 )
 def test_the_unchecked_email_promises_another_only_where_one_can_follow_and_only_once(
@@ -424,7 +441,7 @@ def test_a_plant_behind_a_failed_read_gets_its_checked_email_once_the_lock_is_go
 
 def _damage(stop: PlantIncident, **fields: object) -> None:
     record = IncidentRevision.objects.filter(incident=stop, revision=1)
-    record.update(snapshot=record.get().snapshot | fields)
+    replace_rows(record, snapshot=record.get().snapshot | fields)
 
 
 def _process(m: Morning, clock: str, gate: str = "") -> list[str]:
@@ -566,14 +583,14 @@ def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morn
     stop = m.outage(at("08:50"))
     record = IncidentRevision.objects.filter(incident=stop)
     intact = record.get().snapshot
-    record.update(snapshot={})
+    replace_rows(record, snapshot={})
 
     assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
 
     assert _unchecked_mails(at("10:00")) == 1
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
     assert "100.00 MWh" in str(mail.outbox[0].body)
-    record.update(snapshot=intact)
+    replace_rows(record, snapshot=intact)
     assert len(_dispatch(m, at("10:01"), at("10:20"))) == 1
     assert " 0.00 MWh" in str(mail.outbox[1].body)
     assert _unchecked_mails(at("10:20")) == 0
@@ -742,7 +759,9 @@ def test_figures_follow_the_notice_of_an_email_that_could_not_be_composed(
     with m.patch.context() as fault:
         fault.setattr(preparation, "render_message", broken)
         assert _dispatch(m, SLOT, at("10:34"), 5 * MINUTE) == ["09:00"]
-    assert "we will email you again by 15:25." in str(mail.outbox[0].body)
+    notice = str(mail.outbox[0].body)
+    assert "This email has no forecast for tomorrow; the latest is in Pyracast." in notice
+    assert "being prepared" not in notice
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
     assert left <= "10:46"
     assert "100.00 MWh" in str(mail.outbox[1].body)

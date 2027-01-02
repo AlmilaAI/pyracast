@@ -1,3 +1,4 @@
+import { guidePublished } from "@/features/workspace/connections/fusionsolar";
 import { deviationPath } from "@/lib/deviation-metadata";
 import {
     instrumentSlugs,
@@ -270,11 +271,26 @@ function contentAvailabilityResponse(
     return undefined;
 }
 
+function connectionClosed({ pathname, searchParams }: NextRequest["nextUrl"]) {
+    const guide = /^\/fusionsolar\/?$/u.test(pathname);
+    if (guide && !guidePublished) return true;
+    return (
+        process.env.PYRACAST_PLANT_LINKS !== "1" &&
+        (guide ||
+            /^\/installer\/?$/u.test(pathname) ||
+            (/^\/app\/w\/[^/]+\/?$/u.test(pathname) &&
+                searchParams.has("connection")) ||
+            /^\/app\/w\/[^/]+\/settings(?:\/|$)/u.test(pathname))
+    );
+}
+
 export function proxy(request: NextRequest) {
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
     const development = process.env.NODE_ENV === "development";
     const policy = contentSecurityPolicy(nonce, development);
     const pathname = request.nextUrl.pathname;
+    if (connectionClosed(request.nextUrl))
+        return new NextResponse(null, { status: 404 });
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
     const aliasTarget = permanentAliases.get(withSlash);
     if (aliasTarget)
@@ -346,7 +362,9 @@ export function proxy(request: NextRequest) {
             requested.search,
         );
     const turkishPath = isTurkishPath(pathname);
-    const appPath = pathname === "/app" || pathname.startsWith("/app/");
+    const appPath = /^\/(?:app(?:\/|$)|(?:installer|fusionsolar)\/?$)/u.test(
+        pathname,
+    );
     const headers = new Headers(request.headers);
     headers.set(
         languageHeader,
@@ -374,7 +392,9 @@ export function proxy(request: NextRequest) {
     return setPrivacyHeaders(response, {
         noStore: true,
         noindex: !route || route.noindex,
-        noReferrer: route?.noReferrer || withSlash === "/app/proof/",
+        noReferrer:
+            route?.noReferrer ||
+            ["/app/proof/", "/installer/"].includes(withSlash),
     });
 }
 

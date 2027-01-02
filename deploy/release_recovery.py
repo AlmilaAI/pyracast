@@ -16,7 +16,7 @@ from typing import Literal
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import backup, operations_log, release_record, reset_database
+from deploy import backup, frozen, operations_log, release_record, reset_database
 from deploy import host as host_files
 from deploy.release_record import HELPER_MARKER, installer_revision, valid_session
 from deploy.reset_database import (
@@ -133,6 +133,7 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         return RecoveryState.UNRECOGNIZED_MARKER
     try:
         session = valid_session(host)
+        point = frozen.read(host, content) if host.frozen.exists() else None
     except (OSError, ValueError, TypeError):
         return RecoveryState.UNREADABLE
     if session is not None and session.restoring:
@@ -145,6 +146,12 @@ def assess(host: Host, content: bytes) -> RecoveryState:
     promoted = session is not None and (
         session.target is not None and host.release_name == session.target != session.release
     )
+    if point is not None:
+        if session is not None:
+            return RecoveryState.UNREADABLE
+        promoted = host.release_name == point.target
+    elif session is None:
+        promoted = frozen.opened_here(host)
     if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
     match reset_database.broker_evidence(host, broker, digest(content)).verdict:
@@ -157,6 +164,8 @@ def assess(host: Host, content: bytes) -> RecoveryState:
 
 def advice(host: Host) -> str:
     """The recovery an operator may run for the maintenance a failed installer leaves."""
+    if host.frozen.exists():
+        return "Keep the marker and frozen database. Check pyracast-release-recovery.service."
     broker = reset_database.current_broker_evidence(host)
     step = reset_database.evidence_step(host, broker)
     return release_record.recovery(host, broker) if step is None else step.text
@@ -321,6 +330,7 @@ def restart_current_release(host: Host, progress: Progress, revision: str | None
             steps=(
                 partial(reset_database.stop_application, host),
                 partial(reset_database.start_support, host),
+                partial(frozen.rollback, host),
                 partial(switch_runtime_of_current, host),
                 partial(reset_database.serve_current_release, host),
             ),
@@ -348,6 +358,7 @@ def finish_promotion(host: Host, progress: Progress, revision: str) -> int:
             preparation=(
                 partial(install_units_of_current, host),
                 partial(reset_database.start_support_of_current, host),
+                partial(frozen.enable_writes, host),
             ),
             steps=(partial(reset_database.serve_current_release, host),),
             recorded_phase="stopped",
@@ -438,6 +449,12 @@ def finish_unit_start(host: Host, progress: Progress) -> int:
 
 
 def recover_marker(host: Host, content: bytes, boot: str) -> int:
+    try:
+        reset_database.sweep_throwaways(reset_database.THROWAWAY_LABEL)
+    except (OSError, subprocess.SubprocessError) as error:
+        print_safely(
+            reset_database.outcome("Cleaning up the verification database", error), error=True
+        )
     state = assess(host, content)
     if state is RecoveryState.OPERATOR_MAINTENANCE:
         return 0
@@ -452,6 +469,8 @@ def recover_marker(host: Host, content: bytes, boot: str) -> int:
         return 0
     if state is RecoveryState.PROMOTED:
         # The release that moved current, not an earlier one of this maintenance the marker names.
+        if host.frozen.exists():
+            backup.sync_directory(host.release.parent)
         return finish_promotion(host, progress, host.release_name[:40])
     revision = installer_revision(content.decode(errors="replace").strip())
     return restart_current_release(host, progress, revision)
@@ -468,6 +487,8 @@ def recover(host: Host, *, lock_held: bool = False) -> int:
         except RefusedError:
             # A release, the reset helper, a backup or the watchdog is at work.
             return 0
+        if host.frozen.exists():
+            (host.state / "frozen.reserve").unlink(missing_ok=True)
         try:
             content = host.marker.read_bytes()
         except FileNotFoundError:
@@ -540,9 +561,15 @@ def main(arguments: list[str] | None = None) -> int:
     commands.add_parser(
         "finish-maintenance", help="end the maintenance of a promoted release (needs --lock-fd)"
     )
+    commands.add_parser("freeze", help="preserve the drained database").add_argument("target")
+    commands.add_parser("prove-frozen", help="verify and retire the drained database")
+    commands.add_parser("enable-writes", help="open the promoted database")
     options = parser.parse_args(arguments)
-    if options.command == "finish-maintenance" and options.lock_fd is None:
-        parser.error("finish-maintenance runs only under the release lock; pass --lock-fd N")
+    if (
+        options.command in ("finish-maintenance", "freeze", "enable-writes")
+        and options.lock_fd is None
+    ):
+        parser.error(f"{options.command} runs only under the release lock; pass --lock-fd N")
     try:
         host = reset_database.load_host(options.host_config)
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -560,6 +587,14 @@ def main(arguments: list[str] | None = None) -> int:
             error=True,
         )
         return 2
+    if options.command == "prove-frozen":
+        return frozen.finish_backup(host)
+    if options.command == "freeze":
+        frozen.create(host, options.target)
+        return 0
+    if options.command == "enable-writes":
+        frozen.enable_writes(host)
+        return 0
     if options.command == "finish-maintenance":
         return finish_maintenance(host)
     if options.command is None:
