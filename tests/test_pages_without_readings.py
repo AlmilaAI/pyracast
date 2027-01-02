@@ -102,7 +102,8 @@ def test_link_failure_preserves_forecast_reasons_and_outage_question(
     screens.replay.at(LIVE_SLOT + HOUR)
     asked_stop(screens.replay.plant, LIVE_SLOT - DAY, LIVE_SLOT - DAY + HOUR)
     site = screens.site()
-    assert site.pop("link") is None
+    link = site.pop("link")
+    assert link is None
     assert site["plant"]["parameters"]["forecast_reasons"]
     assert site["open_question"]
     with fault("links_device"):
