@@ -169,8 +169,14 @@ RELEASE_KEYS = (
     "GATEWAY_ROUTES",
     "ORIGIN_PULL_CA",
 )
-# Defaults in deploy/compose.yaml that only the smoke changes.
-COMPOSE_DEFAULTS = ("HTTP_BIND", "HTTPS_BIND", "LOCAL_HTTPS_BIND", "DATA_ROOT")
+# Optional Compose overrides, including the web feature switch.
+COMPOSE_DEFAULTS = (
+    "HTTP_BIND",
+    "HTTPS_BIND",
+    "LOCAL_HTTPS_BIND",
+    "DATA_ROOT",
+    "PYRACAST_PLANT_LINKS",
+)
 
 RUNTIME_ROLE = "pyracast_app"
 OWNER_ROLE = "pyracast_owner"

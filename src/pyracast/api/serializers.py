@@ -111,6 +111,7 @@ class TenantInput(InputSerializer):
 
 class TenantOutput(serializers.ModelSerializer[Tenant]):
     role = serializers.ChoiceField(choices=WorkspaceRole.choices, read_only=True)
+    plant_links = serializers.BooleanField(required=False)
     pending_review_count = serializers.IntegerField(allow_null=True, read_only=True)
     unread_outcome_count = serializers.IntegerField(read_only=True)
     support_changed_at = serializers.DateTimeField(allow_null=True, read_only=True)
@@ -122,6 +123,7 @@ class TenantOutput(serializers.ModelSerializer[Tenant]):
             "id",
             "name",
             "role",
+            "plant_links",
             "pending_review_count",
             "unread_outcome_count",
             "support_changed_at",

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from django.db import OperationalError, connection
+from django.test import override_settings
 from dramatiq import Actor
 from dramatiq.brokers.stub import StubBroker
 
@@ -68,6 +69,7 @@ def test_weather_history_uses_the_bounded_retrospective_worker() -> None:
     assert ACTORS["deliver_weather_feed"] == ActorBound(LEASE, TIME_LIMIT)
 
 
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_the_dispatcher_routes_actors_through_their_stored_phases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

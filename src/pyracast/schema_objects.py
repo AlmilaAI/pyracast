@@ -353,6 +353,22 @@ _MAPPING_IDENTITY_GUARD = """
 
 
 # A choice belongs to a member of the schedule's workspace; DELETE stays unguarded for the purge.
+_GRANT_GUARD = """
+        BEGIN
+            IF NEW.granted_by_id IS NOT NULL THEN
+                SELECT m.user_id INTO NEW.granted_user_id
+                FROM plants_plant p JOIN regions_region r ON r.id = p.region_id
+                JOIN accounts_membership m ON m.tenant_id = r.tenant_id
+                WHERE p.id = NEW.plant_id AND m.id = NEW.granted_by_id;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'A grant requires a member of the plant workspace'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+            RETURN NEW;
+        END;
+        """
+
 _MEMBER_ROLE_GUARD = """
             BEGIN
                 IF NOT EXISTS (
@@ -1560,6 +1576,13 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("production_import_id", "plant_id"),
         "plants_productionimport",
         ("id", "plant_id"),
+    ),
+    RowTrigger(
+        "sourcegrant_workspace_guard",
+        "links_sourcegrant",
+        "BEFORE INSERT OR UPDATE OF granted_by_id, plant_id, granted_user_id",
+        "guard_sourcegrant_workspace",
+        _GRANT_GUARD,
     ),
     RowTrigger(
         "remindermemberrole_workspace_guard",

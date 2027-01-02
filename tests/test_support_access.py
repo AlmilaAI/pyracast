@@ -12,7 +12,7 @@ from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 from django.db import IntegrityError, connections, models, transaction
 from django.http import HttpRequest
-from django.test import Client
+from django.test import Client, override_settings
 from django.utils import timezone
 
 from pyracast.accounts import support
@@ -497,6 +497,7 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
     (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
     (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
+    (TENANT + "links/", "POST"): INVALID,
     (TENANT + "feed-tokens/", "POST"): INVALID,
     (TENANT + "feed-tokens/<int:token_id>/", "DELETE"): (401, "not_authenticated"),
     (TENANT + "feed-tokens/<int:token_id>/rotate/", "POST"): INVALID,
@@ -552,6 +553,7 @@ PERSONAL_WRITES = {
 } | {(TENANT + "terms/", "POST"), (REGION + "reminders/resume/", "POST")}
 
 
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_a_visit_editing_with_another_workspaces_ids_gets_the_administrators_answers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -571,7 +573,9 @@ def test_a_visit_editing_with_another_workspaces_ids_gets_the_administrators_ans
                 expected = INVALID  # asked without a name
             assert outcome(admin.get(url)) == expected, route
             visit_expected = (
-                (403, "permission_denied") if route == TENANT + "feed-tokens/" else expected
+                (403, "permission_denied")
+                if route in {TENANT + "feed-tokens/", TENANT + "links/"}
+                else expected
             )
             assert outcome(client.get(url, headers=headers)) == visit_expected, route
             continue

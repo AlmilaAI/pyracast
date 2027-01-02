@@ -126,6 +126,8 @@ export function useNavigating() {
 const NEW_WORKSPACE = "new";
 
 function switchTarget(screen: Screen, tenant: Tenant) {
+    if (screen === "settings" && tenant.plant_links && tenant.role === "admin")
+        return routes.settings(tenant.id);
     if (screen === "inbox") return routes.inbox(tenant.id);
     if (tenant.role === "admin" && (screen === "members" || screen === "trash"))
         return routes[screen](tenant.id);
@@ -327,6 +329,20 @@ function Shell({
         className: active ? "active" : "",
         "aria-current": active ? ("page" as const) : undefined,
     });
+    const settingsButton = tenant && canManage && (
+        <button
+            {...entry(screen === "members" || screen === "settings")}
+            onClick={() =>
+                go(
+                    tenant.plant_links
+                        ? routes.settings(tenant.id)
+                        : routes.members(tenant.id),
+                )
+            }
+        >
+            {t(tenant.plant_links ? "settings" : "members")}
+        </button>
+    );
     return (
         <div className="shell">
             <a
@@ -452,14 +468,7 @@ function Shell({
                             {t("overview")}
                         </button>
                     )}
-                    {tenant && canManage && (
-                        <button
-                            {...entry(screen === "members")}
-                            onClick={() => go(routes.members(tenant.id))}
-                        >
-                            {t("members")}
-                        </button>
-                    )}
+                    {!tenant?.plant_links && settingsButton}
                     {tenant && (
                         <>
                             <button
@@ -490,6 +499,7 @@ function Shell({
                             )}
                         </>
                     )}
+                    {tenant?.plant_links && settingsButton}
                     {!visit && (
                         <button
                             {...entry(screen === "account")}
