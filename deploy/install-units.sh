@@ -9,7 +9,7 @@ if [[ $# != 2 || ! $1 =~ ^(verify|unchanged|install)$ || ! -d $2/deploy/systemd 
 fi
 shipped=$2/deploy/systemd
 installed=/etc/systemd/system
-units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
+units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-frozen.service pyracast-frozen.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 if [[ $1 == unchanged ]]; then
   for unit in "${units[@]}"; do cmp -s "$shipped/$unit" "$installed/$unit" || exit 1; done
   exit 0
@@ -35,4 +35,4 @@ elif [[ -L $restart_conf ]] || ! cmp -s "$restart_source" "$restart_conf" \
   install -o root -g root -m 0644 "$restart_source" "$restart_conf.next"
   mv -fT "$restart_conf.next" "$restart_conf"
 fi
-systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer
+systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-frozen.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer

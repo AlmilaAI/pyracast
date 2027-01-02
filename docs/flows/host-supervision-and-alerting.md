@@ -47,9 +47,9 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 
 ## Backups
 
-- Maintenance never resets the [backup alarm](../DEPLOYMENT.md#alert-events). After upload,
-  each hourly run retries one pending pre-release dump under its original name. Weekly
-  rehearsals verify the newest [backup](../DATABASE.md#roles-retention-and-recovery).
+- Maintenance never resets [backup alarms](../DEPLOYMENT.md#alert-events). Hourly uploads retry
+  one pending archive. Weekly rehearsals use the latest backup pointer. [Frozen releases](release-pipeline.md)
+  use a separate timer and restore container without advancing that pointer.
 - [Offsite](../DEPLOYMENT.md#offsite-rehearsal) streams the first hourly dump each UTC day.
   `deploy/offsite.py` keeps seven nights after readback (size and SHA-256).
   A snapshot overdue by the 36-hour limit alerts once. The next send checks for failed

@@ -150,6 +150,8 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         if session is not None:
             return RecoveryState.UNREADABLE
         promoted = host.release_name == point.target
+    elif session is None:
+        promoted = frozen.opened_here(host)
     if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
     match reset_database.broker_evidence(host, broker, digest(content)).verdict:
@@ -356,6 +358,7 @@ def finish_promotion(host: Host, progress: Progress, revision: str) -> int:
             preparation=(
                 partial(install_units_of_current, host),
                 partial(reset_database.start_support_of_current, host),
+                partial(frozen.enable_writes, host),
             ),
             steps=(partial(reset_database.serve_current_release, host),),
             recorded_phase="stopped",
@@ -558,9 +561,15 @@ def main(arguments: list[str] | None = None) -> int:
     commands.add_parser(
         "finish-maintenance", help="end the maintenance of a promoted release (needs --lock-fd)"
     )
+    commands.add_parser("freeze", help="preserve the drained database").add_argument("target")
+    commands.add_parser("prove-frozen", help="verify and retire the drained database")
+    commands.add_parser("enable-writes", help="open the promoted database")
     options = parser.parse_args(arguments)
-    if options.command == "finish-maintenance" and options.lock_fd is None:
-        parser.error("finish-maintenance runs only under the release lock; pass --lock-fd N")
+    if (
+        options.command in ("finish-maintenance", "freeze", "enable-writes")
+        and options.lock_fd is None
+    ):
+        parser.error(f"{options.command} runs only under the release lock; pass --lock-fd N")
     try:
         host = reset_database.load_host(options.host_config)
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -578,6 +587,14 @@ def main(arguments: list[str] | None = None) -> int:
             error=True,
         )
         return 2
+    if options.command == "prove-frozen":
+        return frozen.finish_backup(host)
+    if options.command == "freeze":
+        frozen.create(host, options.target)
+        return 0
+    if options.command == "enable-writes":
+        frozen.enable_writes(host)
+        return 0
     if options.command == "finish-maintenance":
         return finish_maintenance(host)
     if options.command is None:

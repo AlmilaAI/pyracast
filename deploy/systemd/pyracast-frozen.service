@@ -1,0 +1,14 @@
+[Unit]
+Description=Verify the drained PostgreSQL backup
+Requires=docker.service
+After=docker.service google-startup-scripts.service
+RequiresMountsFor=/var/lib/pyracast
+ConditionPathExists=/var/lib/pyracast/frozen-backup.json
+ConditionPathExists=!/var/lib/pyracast/release-blocked
+
+[Service]
+Type=oneshot
+Nice=15
+IOSchedulingClass=idle
+ExecStart=/usr/bin/python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json prove-frozen
+TimeoutStartSec=3600

@@ -1,0 +1,9 @@
+[Unit]
+Description=Retry outstanding pre-release verification
+
+[Timer]
+OnCalendar=*:03/10
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

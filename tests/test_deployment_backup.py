@@ -483,6 +483,12 @@ class Disk(NamedTuple):
         (False, 150, 0, "held", True),
         (True, 149, 149, "held", False),
         (False, 150, 0, "stale", False),
+        (False, 150, 549, "proof", False),
+        (False, 150, 550, "proof", True),
+        (True, 649, 649, "proof", False),
+        (True, 650, 650, "proof", True),
+        (True, 799, 799, "pending", False),
+        (True, 800, 800, "pending", True),
     ],
 )
 def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
@@ -500,7 +506,12 @@ def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
         tmp_path / "unused", tmp_path, "", "", marker=tmp_path / "marker", state=recovery
     )
     monkeypatch.setattr(release_record, "admission_host", lambda config: machine)
-    if marker:
+    if marker in ("proof", "pending"):
+        recovery.mkdir()
+        machine.frozen_backup.touch()
+        if marker == "proof":
+            (recovery / "frozen.dump").touch()
+    elif marker:
         recovery.mkdir()
         machine.marker.write_text(marker)
         machine.session.write_text(
@@ -520,6 +531,8 @@ def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
             assert marker != "held"
             return subprocess.CompletedProcess(command, 0, stdout=f"{engine}\n")
         assert "pg_database_size" in command[-1]
+        if "pyracast_before" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, stdout="150")
         return subprocess.CompletedProcess(command, 0, stdout="100\n")
 
     def usage(path: Path) -> Disk:
@@ -1140,3 +1153,48 @@ def test_a_refused_command_line_is_not_reported_as_a_failed_backup(
         backup.run(["--kind", "weekly", str(tmp_path / "host.json")])
     assert stopped.value.code == 2
     assert reports == []
+
+
+@pytest.mark.parametrize(
+    ("shared", "databases", "expected"),
+    [(False, 1, ""), (False, 2, "frozen"), (True, 3, ""), (True, 4, "frozen")],
+)
+def test_copy_requires_room_beside_the_archive_and_restored_cluster(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shared: bool,
+    databases: int,
+    expected: str,
+) -> None:
+    data = tmp_path / "reset"
+    engine = tmp_path / "engine"
+    size = 10**9
+    free = databases * size + backup.RECOVERY_RESERVE + size
+    monkeypatch.setattr(host, "RECOVERY_STATE", data)
+    monkeypatch.setattr(
+        shutil,
+        "disk_usage",
+        lambda path: Disk(20 * size, 0, free if path == data or shared else 4 * size),
+    )
+    original = Path.stat
+
+    def device(path: Path, **kwargs: Any) -> os.stat_result:
+        if path == engine and not shared:
+            return os.stat_result((0, 0, -1, 0, 0, 0, 0, 0, 0, 0))
+        return original(path, **kwargs)
+
+    engine.mkdir()
+    monkeypatch.setattr(Path, "stat", device)
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "info" in command:
+            return subprocess.CompletedProcess(command, 0, stdout=str(engine))
+        if "pg_ls_dir" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, stdout="")
+        assert "pg_database_size" in command[-1]
+        return subprocess.CompletedProcess(command, 0, stdout=str(size))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert backup.main(["unused", "--allow-copy", "--check-room"]) == 0
+    assert capsys.readouterr().out.strip() == expected

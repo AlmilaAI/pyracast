@@ -173,6 +173,71 @@ fi
 "${compose[@]}" run --rm --no-deps --user 0 --cap-add CHOWN dispatcher python -c "import os; os.chown('/market-rules', 65532, 65532)"
 "${bootstrap[@]}" converge "$temporary" "$temporary"
 "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
+if [[ $part == restore && $(uname) == Linux ]]; then
+uv run --no-project --python 3.15.2 python - "$temporary" "$root" <<'PY'
+import dataclasses
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[2])
+from deploy import backup, frozen, reset_database as db
+
+directory = Path(sys.argv[1]) / "freeze"
+def release(letter):
+    path = directory / (letter * 40 + "-" + letter * 12)
+    shutil.copytree(directory.parent / "deploy", path / "deploy")
+    return path
+
+old, new = release("a"), release("b")
+host = db.Host(directory / "config", old, "smoke", "", marker=directory / "marker", state=directory)
+host.marker.write_text(json.dumps({"revision": new.name[:40], "started_at": "smoke"}))
+def oid(name):
+    return db.psql(host, "postgres", "-Atc", f"SELECT oid FROM pg_database WHERE datname='{name}'").strip()
+
+original = oid("pyracast")
+counts = db.table_counts(host)
+frozen.create(host, new.name)
+assert oid("pyracast_before") == original != oid("pyracast")
+db.psql(host, "pyracast", "-c", "DELETE FROM django_migrations")
+compose = db.compose(host)
+container = db.capture([*compose, "ps", "-q", "postgres"]).strip()
+db.capture(["docker", "kill", container])
+db.capture([*compose, "up", "-d", "--wait", "--no-deps", "postgres"])
+point = frozen.read(host, host.marker.read_bytes())
+def reject_wrong_oid(script):
+    try:
+        db.psql(host, "postgres", "-v", "original=0", script=script)
+    except subprocess.CalledProcessError:
+        assert oid("pyracast_before") == original
+    else:
+        raise AssertionError("A different database was accepted")
+
+reject_wrong_oid(frozen.ROLLBACK)
+(host.state / "frozen.reserve").unlink()
+frozen.rollback(host)
+point.save(host.frozen)
+frozen.rollback(host)
+assert oid("pyracast") == original and db.table_counts(host) == counts
+frozen.create(host, new.name)
+db.psql(host, "postgres", "-c", "ALTER ROLE pyracast_app IN DATABASE pyracast SET default_transaction_read_only = on")
+host = dataclasses.replace(host, release=new)
+frozen.enable_writes(host)
+assert not db.psql(host, "postgres", "-Atc", "SELECT 1 FROM pg_db_role_setting WHERE "
+                   "setrole='pyracast_app'::regrole AND 'default_transaction_read_only=on'=ANY(setconfig)")
+host.marker.unlink()
+db.psql(host, "pyracast", "-c", "CREATE TABLE after_open AS SELECT 1 AS id")
+reject_wrong_oid(frozen.RETIRE)
+backup.upload_backup = lambda bucket, name, archive: shutil.copyfile(archive, directory / "upload")
+assert frozen.finish_backup(host) == 0
+assert (directory / "upload").stat().st_size
+assert not host.frozen_backup.exists() and not oid("pyracast_before")
+assert db.psql(host, "pyracast", "-Atc", "SELECT id FROM after_open").strip() == "1"
+db.psql(host, "pyracast", "-c", "DROP TABLE after_open")
+PY
+fi
 if [[ $part == service ]]; then
 "${compose[@]}" run --rm --no-deps migrate pyracast check_release
 no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
