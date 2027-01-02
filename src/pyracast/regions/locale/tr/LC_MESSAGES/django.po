@@ -1717,10 +1717,6 @@ msgstr "17/2 (a–ç) kapsamındaki tüketim · tolerans"
 msgid "Consumption · coefficient"
 msgstr "Tüketim · katsayı"
 
-#, python-format
-msgid "Contact: %(people)s"
-msgstr "İlgili kişi: %(people)s"
-
 msgctxt "deletion"
 msgid "Content"
 msgstr "İçerik"
@@ -4250,6 +4246,16 @@ msgstr "Hesabın erişimi yenilenene kadar hiçbir e-posta gitmez."
 
 msgid "No email reaches the workspace administrator."
 msgstr "Çalışma alanı yöneticisine e-posta ulaşmıyor."
+
+#, python-format
+msgid "No email reaches the workspace administrator. Contact: %(people)s"
+msgstr "Çalışma alanı yöneticisine e-posta ulaşmıyor. İlgili kişi: %(people)s"
+
+msgid ""
+"No email reaches the workspace administrator. We hold no other contact."
+msgstr ""
+"Çalışma alanı yöneticisine e-posta ulaşmıyor. Başka bir iletişim bilgisi "
+"yok."
 
 msgid "No emails yet."
 msgstr "Henüz e-posta yok."
@@ -8926,9 +8932,6 @@ msgstr "Yazmamızı istemiyor"
 
 msgid "We are talking"
 msgstr "Görüşüyoruz"
-
-msgid "We hold no other contact."
-msgstr "Kayıtlı başka ilgili kişi yok."
 
 msgid ""
 "We hold no weather data for this location. Use the location of a registered "

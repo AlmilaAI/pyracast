@@ -9,7 +9,6 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
-from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
@@ -43,6 +42,7 @@ from pyracast.notifications.first_email import (
     told_schedules,
 )
 from pyracast.notifications.first_schedule import is_first_approval
+from pyracast.notifications.formats import on_day
 from pyracast.notifications.links import (
     approval_plant_url,
     outages_url,
@@ -554,14 +554,14 @@ def _unreachable_subject(cards: Sequence[UnreachableCard]) -> tuple[str, StrProm
     if len(cards) > 1:
         return (
             _("The forecast email did not reach %(count)s recipients") % {"count": len(cards)},
-            _("The receiving servers answered that these mailboxes do not exist."),
+            _("The receiving servers reported that these addresses do not exist."),
         )
     (card,) = cards
     if card.kind == CardKind.DOMAIN:
         return _("No email reaches %(domain)s") % {"domain": card.address}, ""
     return str(_("The forecast email did not reach a recipient")), _(
-        "On %(day)s the receiving server answered that %(address)s does not exist."
-    ) % {"day": date_format(card.returned_on, "j F"), "address": card.address}
+        "On %(day)s the receiving server reported that the address %(address)s does not exist."
+    ) % {"day": on_day(card.returned_on), "address": card.address}
 
 
 def _address_unreachable(mail: OutboundMail) -> EventMessage | None:

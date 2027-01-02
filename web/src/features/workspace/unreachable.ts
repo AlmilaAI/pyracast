@@ -1,5 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
+import { createElement } from "react";
 import { cadence, useApiQuery } from "@/lib/api/query";
 import type { components } from "@/lib/schema";
 
@@ -17,5 +18,9 @@ export function useUnreachable(tenantId: number) {
 export function useUnreachableTitle() {
     const t = useTranslations("UnreachableAddresses");
     return ({ kind, address }: UnreachableCard) =>
-        t(kind === "domain" ? "domainTitle" : "title", { address });
+        t.rich(kind === "domain" ? "domainTitle" : "title", {
+            address,
+            // A narrow heading breaks no line inside "e-posta".
+            word: (text) => createElement("span", { className: "whole" }, text),
+        });
 }

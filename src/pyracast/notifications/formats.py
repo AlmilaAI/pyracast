@@ -4,7 +4,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.utils.formats import date_format, number_format
-from django.utils.translation import pgettext
+from django.utils.translation import get_language, pgettext
 
 from pyracast.plants.display_units import round_energy_decimal
 from pyracast.plants.report_identity import MailIdentity, mail_export_stem
@@ -33,6 +33,15 @@ def long_day(day: date) -> str:
 def nearby_day(day: date) -> str:
     """For a day at most a few months ahead."""
     return date_format(day, pgettext("forecast mail sentence day without year", "l j F"))
+
+
+_IN_TURKISH_MONTH = ["ta", "ta", "ta", "da", "ta", "da", "da", "ta", "de", "de", "da", "ta"]
+
+
+def on_day(day: date) -> str:
+    """The day inside a sentence about it; in Turkish the month carries the ending."""
+    text = date_format(day, "j F")
+    return f"{text}'{_IN_TURKISH_MONTH[day.month - 1]}" if get_language() == "tr" else text
 
 
 def moment_text(moment: datetime) -> str:

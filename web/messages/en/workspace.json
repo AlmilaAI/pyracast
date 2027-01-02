@@ -1328,11 +1328,11 @@
         "close": "Done"
     },
     "UnreachableAddresses": {
-        "title": "No email reaches {address}",
-        "domainTitle": "No email reaches any address of {address}",
+        "title": "No <word>email</word> reaches {address}",
+        "domainTitle": "No <word>email</word> reaches any address of {address}",
         "several": "No email reaches {count, number} addresses",
         "decide": "Decide under Members",
-        "gone": "On {day} the receiving server answered that this mailbox does not exist.",
+        "gone": "On {day} the receiving server reported that this address does not exist.",
         "refused": "On {day} the receiving server refused our email.",
         "changed": "This person changed their address to {address}.",
         "paused": "We have paused sending to this address. The other recipients keep receiving the forecast.",

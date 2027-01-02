@@ -108,7 +108,7 @@ test("the overview leads an administrator to the address no email reaches", asyn
     await expect(line).toBeVisible();
     await line.getByRole("link", { name: "Decide under Members" }).click();
     await expect(card(page, `No email reaches ${LEFT}`)).toContainText(
-        "On 10 November the receiving server answered that this mailbox does not exist.",
+        "On 10 November the receiving server reported that this address does not exist.",
     );
 });
 
@@ -232,7 +232,8 @@ test("the only recipient of a plant is not taken off its list", async ({
 test("a silent domain is a matter for the IT team and nobody is removed", async ({
     page,
 }) => {
-    const shown = await workspace(page, [DOMAIN]);
+    // Even where the newest address of the domain is a member's.
+    const shown = await workspace(page, [{ ...DOMAIN, user_id: 12 }]);
     await page.goto("/app/w/1/members/");
     const found = card(page, "No email reaches any address of firm.example");
     await expect(found).toContainText("Ask your IT team.");
@@ -343,6 +344,17 @@ for (const [language, width, title] of [
                           name: /Decide under Members|Üyeler sayfasında karar verin/,
                       }),
             ).toBeVisible();
+            if (name === "members" && language === "tr") {
+                const found = card(page, title);
+                await expect(found).toContainText(
+                    "Karşı sunucu 10 Kasım'da bu adresin bulunmadığını bildirdi.",
+                );
+                const words = await found
+                    .getByRole("heading")
+                    .locator("span")
+                    .evaluate((word) => word.getClientRects().length);
+                expect(words).toBe(1);
+            }
             expect(
                 await page.evaluate(
                     () =>

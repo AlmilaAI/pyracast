@@ -1328,12 +1328,12 @@
         "close": "Tamam"
     },
     "UnreachableAddresses": {
-        "title": "{address} adresine e-posta ulaşmıyor",
-        "domainTitle": "{address} adreslerinin hiçbirine e-posta ulaşmıyor",
+        "title": "{address} adresine <word>e-posta</word> ulaşmıyor",
+        "domainTitle": "{address} adreslerinin hiçbirine <word>e-posta</word> ulaşmıyor",
         "several": "{count, number} adrese e-posta ulaşmıyor",
         "decide": "Üyeler sayfasında karar verin",
-        "gone": "Karşı sunucu {day} günü böyle bir posta kutusu olmadığını bildirdi.",
-        "refused": "Karşı sunucu {day} günü e-postamızı geri çevirdi.",
+        "gone": "Karşı sunucu {day} bu adresin bulunmadığını bildirdi.",
+        "refused": "Karşı sunucu {day} e-postamızı geri çevirdi.",
         "changed": "Bu kişi adresini {address} olarak değiştirdi.",
         "paused": "Bu adrese gönderimi durdurduk. Diğer alıcılara gönderim sürüyor.",
         "nobody": "{plants} tahmini şu anda kimseye ulaşmıyor.",

@@ -1,7 +1,8 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from django.template.loader import render_to_string
+from django.utils import translation
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.language import save_user_language
@@ -15,6 +16,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.operations import reassign_workspace_admin, set_workspace_designation
 from pyracast.mail.errors import NotSentError
+from pyracast.notifications.formats import on_day
 from pyracast.notifications.mail_returns import close_as_mistake
 from pyracast.notifications.models import ReturnKind, UnreachableAddress
 from pyracast.notifications.outbox import send_outbound_mail, settle_interrupted_mail
@@ -68,9 +70,10 @@ def test_the_administrator_is_told_once_of_a_member_who_may_have_left() -> None:
     message = told()
     assert message.to == [system.member.email]
     assert message.subject == "The forecast email did not reach a recipient"
-    assert f"On 10 November the receiving server answered that {LEFT} does not exist." in (
-        message.body
+    told_of = (
+        f"On 10 November the receiving server reported that the address {LEFT} does not exist."
     )
+    assert told_of in message.body
     assert "can still open your workspace" in message.body
     assert "The other recipients keep receiving the forecast." in message.body
     assert f"/app/w/{system.tenant.pk}/members/" in message.body
@@ -86,9 +89,22 @@ def test_the_turkish_mail_names_a_typed_address_and_the_plant_without_readers() 
     came_back(system.admin, sent_on_day(schedule, 0), ADVISER)
     message = told()
     assert message.subject == "Tahmin e-postası bir alıcıya ulaşmadı"  # noqa: RUF001 -- Turkish copy.
-    assert f"Karşı sunucu 10 Kasım günü {ADVISER} adresinde bir posta kutusu" in message.body  # noqa: RUF001 -- Turkish copy.
+    sentence = f"Karşı sunucu 10 Kasım'da {ADVISER} adresinin bulunmadığını bildirdi."  # noqa: RUF001 -- Turkish copy.
+    assert sentence in message.body
     assert "Artık kullanılmıyorsa tahmin listesinden çıkarın." in message.body  # noqa: RUF001 -- Turkish copy.
     assert f"{system.region.name} tahmini şu anda kimseye ulaşmıyor." in message.body  # noqa: RUF001 -- Turkish copy.
+
+
+def test_a_day_inside_a_turkish_sentence_carries_the_ending_of_its_month() -> None:
+    days = [date(2026, month, 5) for month in range(1, 13)]
+    with translation.override("tr"):
+        shown = [on_day(day) for day in days]
+    assert " ".join(day.removeprefix("5 ") for day in shown) == (
+        "Ocak'ta Şubat'ta Mart'ta Nisan'da Mayıs'ta Haziran'da "  # noqa: RUF001 -- Turkish copy.
+        "Temmuz'da Ağustos'ta Eylül'de Ekim'de Kasım'da Aralık'ta"  # noqa: RUF001 -- Turkish copy.
+    )
+    with translation.override("en"):
+        assert on_day(date(2026, 11, 10)) == "10 November"
 
 
 def test_one_mail_names_all_and_the_next_one_waits_for_the_next_day() -> None:

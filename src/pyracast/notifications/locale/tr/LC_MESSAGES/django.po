@@ -508,10 +508,9 @@ msgstr "%(day)s %(start)s–%(end)s arasında %(power)s üretildi."
 
 #, python-format
 msgid ""
-"On %(day)s the receiving server answered that %(address)s does not exist."
-msgstr ""
-"Karşı sunucu %(day)s günü %(address)s adresinde bir posta kutusu olmadığını "
-"bildirdi."
+"On %(day)s the receiving server reported that the address %(address)s does "
+"not exist."
+msgstr "Karşı sunucu %(day)s %(address)s adresinin bulunmadığını bildirdi."
 
 #, python-format
 msgid "Only %(panels)s of panel capacity in service"
@@ -766,8 +765,8 @@ msgstr ""
 "Santral dün %(time)s sonrasında akşama kadar üretmedi. Üretim yeniden "
 "başladı mı?"
 
-msgid "The receiving servers answered that these mailboxes do not exist."
-msgstr "Karşı sunucular bu posta kutularının bulunmadığını bildirdi."
+msgid "The receiving servers reported that these addresses do not exist."
+msgstr "Karşı sunucular bu adreslerin bulunmadığını bildirdi."
 
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."

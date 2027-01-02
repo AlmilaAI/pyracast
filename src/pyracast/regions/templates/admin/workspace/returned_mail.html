@@ -1,7 +1,7 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n l10n whole_words %}
 {% block title %}{{ title }}{% endblock %}
-{% block heading %}{{ title }}{% endblock %}
+{% block heading %}{{ title|whole_words }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
 {% block content %}<section class="panel" aria-labelledby="record-title"><div class="panel-head"><h2 id="record-title">{% translate "Record a return" %}</h2></div>
   {% if record %}<form method="post" class="form" action="{% url 'admin:workspace_returned_mail_record' %}">{% csrf_token %}

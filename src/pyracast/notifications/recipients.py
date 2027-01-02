@@ -549,8 +549,8 @@ def narrow_recipients(
     delivery: NotificationDelivery, current: Sequence[str], *, leaving: bool = False
 ) -> list[str]:
     """Deletes the candidate rows that are revoked or no longer current; rows never return.
-    As the email leaves, the paused ones are left out and keep their rows for the day's next
-    email. Whoever is the last one left is mailed all the same: no plant's email ends by itself."""
+    As the email leaves, paused ones are left out but keep their rows for the day's next email;
+    if nobody else is left, they are mailed all the same: no plant's email ends by itself."""
     keys = {recipient_key(address) for address in current}
     candidates = DeliveryRecipient.objects.filter(delivery=delivery).order_by("pk")
     rows = list(candidates.annotate(unreached=unreached()))

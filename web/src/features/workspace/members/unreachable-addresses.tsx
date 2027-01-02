@@ -3,7 +3,6 @@ import { useTranslations } from "next-intl";
 import { useRef } from "react";
 import { api } from "@/lib/api/client";
 import { useRefresh } from "@/lib/api/query";
-import { deviceZone, plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import { AsyncButton } from "@/ui/form";
@@ -23,11 +22,7 @@ import {
 function Facts({ card }: { card: UnreachableCard }) {
     const t = useTranslations("UnreachableAddresses");
     const format = useFormat();
-    const day = format.shortDay(
-        card.returned_on,
-        plantDay(deviceZone()),
-        "long",
-    );
+    const day = format.onDay(card.returned_on);
     const silent = card.only_reader_of.join(", ");
     if (card.kind === "domain") return <p>{t("askDomain")}</p>;
     const refused = card.state === "refused";
@@ -91,7 +86,7 @@ function Card({
             </h2>
             <Facts card={card} />
             <div className="button-group">
-                {canManage && userId !== null && (
+                {canManage && card.kind === "member" && userId !== null && (
                     <button
                         type="button"
                         className="button secondary"

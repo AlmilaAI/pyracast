@@ -22,6 +22,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.unreachable import close_entries
 from pyracast.notifications.unreachable_decisions import Decision, decide
 from tests.support.domain import NOW, System
+from tests.support.forecast_mail_stop import STOP, confirmed_post, stop_token
 from tests.support.forecast_replay import HOUR
 from tests.support.mail_returns import (
     another_plant,
@@ -42,7 +43,6 @@ from tests.support.notifications import (
 )
 from tests.support.updated_forecast_mail import CHANGE, SALE, Morning, mail_schedule
 from tests.support.updated_forecast_mail import morning as morning
-from tests.test_forecast_mail_stop import STOP, confirmed_post, stop_token
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
