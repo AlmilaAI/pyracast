@@ -201,6 +201,7 @@ touch /opt/pyracast/current/deploy/compose.yaml
 cp -R /source/install-units.sh /source/systemd /source/needrestart-pyracast.conf /opt/pyracast/current/deploy/
 boot
 [[ $status == 0 ]]
+[[ -f /var/lib/pyracast/gateway-maintenance/routes.yml ]]
 for unit in /source/systemd/*; do cmp "$unit" "/etc/systemd/system/${unit##*/}"; done
 cmp /source/needrestart-pyracast.conf "$restart_conf"
 [[ $(stat -c '%u:%g:%a' "$restart_conf") == 0:0:644 ]]

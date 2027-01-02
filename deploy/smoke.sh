@@ -17,6 +17,9 @@ cleanup() {
   rm -rf -- "$temporary"
   exit "$result"
 }
+export DATA_ROOT=$temporary
+mkdir -m 0755 "$temporary/gateway-maintenance"
+touch "$temporary/gateway-maintenance/"{routes,tls}.yml
 export SITE_ADDRESS=localhost ACME_EMAIL=smoke@example.com
 export HTTP_BIND=127.0.0.1:18080 HTTPS_BIND=127.0.0.1:18443 LOCAL_HTTPS_BIND=127.0.0.1:18444
 export RUNTIME_ENV_FILE="$temporary/runtime.env" BROKER_ENV_FILE="$temporary/broker.env"
@@ -34,6 +37,7 @@ printf 'RABBITMQ_DEFAULT_USER=pyracast\nRABBITMQ_DEFAULT_PASS=smoke-broker\n' > 
 printf 'POSTGRES_PASSWORD=smoke-bootstrap-only\n' > "$DATABASE_ENV_FILE"
 printf 'PGUSER=pyracast_owner\nPGPASSWORD=smoke-owner\n' > "$MIGRATION_ENV_FILE"
 if command -v cygpath >/dev/null; then
+  DATA_ROOT=$(cygpath -m "$temporary")
   RUNTIME_ENV_FILE=$(cygpath -m "$RUNTIME_ENV_FILE")
   BROKER_ENV_FILE=$(cygpath -m "$BROKER_ENV_FILE")
   MIGRATION_ENV_FILE=$(cygpath -m "$MIGRATION_ENV_FILE")
@@ -679,7 +683,7 @@ awk 'BEGIN {
 }' > "$temporary/production.csv"
 send_import() {
   "${tls_curl[@]}" "${member[@]}" -H "X-CSRFToken: $csrf_token" --form "file=@$temporary/production.csv" \
-    --output /dev/null --write-out '%{http_code}' "$imports"
+    --dump-header "$temporary/import-response" --output /dev/null --write-out '%{http_code}' "$imports"
 }
 "${compose[@]}" stop -t 30 api web
 "${secure_curl[@]}" --output /dev/null https://localhost:18443/app/ &
@@ -705,7 +709,41 @@ django.setup()
 from pyracast.plants.models import ProductionImportJob
 assert bytes(ProductionImportJob.objects.get().file_bytes) == sys.stdin.buffer.read()
 ' < "$temporary/production.csv"
+# During a migration a write cannot reach Django, even while an in-flight request drains.
+notice="$temporary/gateway-maintenance/notice"
+wait_for_app_status() {
+  for _ in {1..20}; do
+    if [[ $("${tls_curl[@]}" --max-time 2 --output /dev/null --write-out '%{http_code}' \
+      https://localhost:18443/app/) == "$1" ]]; then return 0; fi
+    sleep 0.5
+  done
+  return 1
+}
+static_headers() {
+  "${secure_curl[@]}" -H 'Accept-Encoding: gzip' --output /dev/null --dump-header - \
+    https://localhost:18443/static/admin/css/base.css \
+    | grep -Ei '^(cache-control|content-encoding|content-type|vary):' | sort
+}
+serving_headers=$(static_headers)
+install -m 0644 "$root/deploy/notice.yml" "$notice.next"
+mv "$notice.next" "$notice.yml"
+wait_for_app_status 503
 "${compose[@]}" stop -t 30 api
+[[ $(static_headers) == "$serving_headers" ]]
+for path in / /robots.txt /sitemap.xml /market-rules.json /app/sw.js; do
+  "${secure_curl[@]}" --output /dev/null "https://localhost:18443$path"
+done
+for path in /app/proof/ /admin/login/; do
+  [[ $("${tls_curl[@]}" --max-time 2 -H 'Accept: text/html' --output "$temporary/page" \
+    --write-out '%{http_code}' "https://localhost:18443$path") == 503 ]]
+  grep -qF '<title>Pyracast maintenance</title>' "$temporary/page"
+done
+[[ $("${tls_curl[@]}" --max-time 2 --data '{}' --dump-header "$temporary/refused" \
+  --output "$temporary/report" --write-out '%{http_code}' https://localhost:18443/api/csp-reports/) == 503 ]]
+grep -qi '^x-pyracast-write: refused' "$temporary/refused"
+jq -e '.code == "maintenance"' "$temporary/report" >/dev/null
+rm "$notice.yml"
+wait_for_app_status 200
 [[ $("${tls_curl[@]}" --max-time 10 --output /dev/null --write-out '%{http_code}' \
   https://localhost:18443/health/ready/) == 503 ]]
 # In place of api: takes the start of each request and breaks the connection.
@@ -718,6 +756,7 @@ with socket.create_server(("", 8000)) as server:
             print(connection.recv(1024).split(b" ")[0].decode(), flush=True)
 '
 [[ $(send_import) == 503 ]]
+if grep -qi '^x-pyracast-write:' "$temporary/import-response"; then exit 1; fi
 [[ $(docker logs pyracast-smoke-breaking | grep -cx POST) == 1 ]]
 docker rm --force pyracast-smoke-breaking
 "${compose[@]}" start api

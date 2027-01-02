@@ -360,6 +360,22 @@ for (const [language, { body, message }] of Object.entries(maintenanceBodies))
         expect(calls).toHaveLength(2);
     });
 
+test("a write refused before reaching the API shows maintenance without replay", async () => {
+    const { body, message } = maintenanceBodies.en;
+    answer(
+        () =>
+            new Response(body, {
+                status: 503,
+                headers: { "X-Pyracast-Write": "refused" },
+            }),
+    );
+
+    const change = await restoring();
+    expect(change).not.toBeInstanceOf(UnconfirmedError);
+    expect(change).toMatchObject({ status: 503, code: "maintenance", message });
+    expect(calls).toHaveLength(1);
+});
+
 test("a change refused with any other code of the application stays refused", async () => {
     const refusals = [
         json(errorBody("busy", "Busy.", { retry_after: 1 }), 503),
