@@ -20,13 +20,15 @@ type State =
     | "night"
     | "waiting"
     | "large"
+    | "partial"
+    | "covered"
     | "four"
     | "unlinked";
 const path = plantPath + "/production/?view=inverters";
 const stamp = (time: string) => `2026-11-10T${time}:00+03:00`;
 
 function scenario(state: State) {
-    const idle = state === "zero" || state === "large";
+    const idle = state === "zero" || state === "partial";
     const missing = state === "silent";
     const history = state === "lost" || state === "denied";
     const night = state === "night";
@@ -56,48 +58,53 @@ function scenario(state: State) {
                   account: 1,
                   deadline: null,
                   last: missing ? stamp("08:00") : last,
+                  ...(state === "partial" && { excess: true }),
                   ...(idle && { idle: 2, idle_last: last }),
                   ...(missing && { missing: 1, missing_last: stamp("08:00") }),
               } satisfies components["schemas"]["SiteLinkOutput"]);
     const count = state === "large" ? 400 : state === "four" ? 4 : 24;
     const devices = Array.from({ length: count }, (_, i) => {
         const zero = idle && (i === 6 || i === 17);
+        const covered = (state === "partial" || state === "covered") && i < 2;
+        const previous = state === "large" && i >= 300;
         const silent = missing && i === 6;
         const power =
             waiting || silent
                 ? null
-                : zero
+                : zero || covered
                   ? 0
                   : night
                     ? 1
                     : state === "large"
                       ? 7
-                      : 72;
+                      : missing
+                        ? 70
+                        : 72;
         return {
             id: i + 1,
             serial: "INV-" + String(i + 1).padStart(count > 99 ? 3 : 2, "0"),
             station: "",
             address: false,
-            last: silent ? stamp("08:00") : last,
+            last: silent ? stamp("08:00") : previous ? stamp("10:00") : last,
             idle: zero,
             missing: silent,
             since: zero ? stamp("09:45") : null,
             power_kw: power,
             day_kwh: power === null ? null : 320 + i,
-            current: !night && !history && power !== null,
+            current: !previous && !night && !history && power !== null,
         };
     });
-    const observed = devices.filter((d) => d.current).length;
+    const current = devices.filter((d) => d.current);
+    const observed = current.length;
     const readings = {
         devices,
         as_of: stamp(night ? "21:00" : state === "noon" ? "12:20" : "10:20"),
         daylight: !night,
         quarter: observed ? last : null,
         observed,
-        power_kw:
-            observed === count
-                ? devices.reduce((n, d) => n + (d.power_kw ?? 0), 0)
-                : null,
+        power_kw: observed
+            ? current.reduce((n, d) => n + (d.power_kw ?? 0), 0)
+            : null,
         idle_kw: idle ? 200 : null,
     } satisfies components["schemas"]["InvertersOutput"];
     return { link, readings };
@@ -202,7 +209,7 @@ test("two zeroes open an editable report without submitting", async ({
     expect(writes).toEqual([]);
 });
 
-test("a silent unit has its own time, no total and no viewer action", async ({
+test("a silent unit keeps its own time and only reporting units contribute", async ({
     page,
 }) => {
     await setup(page, "silent", "en", "viewer");
@@ -212,7 +219,7 @@ test("a silent unit has its own time, no total and no viewer action", async ({
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "23 inverters · 10:15",
+            name: "23 inverters · 1.6 MW · 10:15",
             exact: true,
         }),
     ).toBeVisible();
@@ -227,13 +234,21 @@ test("filter all 400 devices and reveal them in groups of forty", async ({
 }) => {
     await setup(page, "large");
     await page.goto(path);
+    await expect(
+        page.getByRole("heading", { name: "300 inverters · 2.1 MW · 10:15" }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Report outage" })).toHaveCount(
+        0,
+    );
     const search = page.getByRole("searchbox", { name: "Find inverter" });
     await search.fill("inv-400");
-    await expect(page.getByRole("row", { name: /INV-400/ })).toBeVisible();
+    await expect(page.getByRole("row", { name: /INV-400/ })).toContainText(
+        "10:00",
+    );
     await search.fill("z");
     await expect(page.getByText("No matching inverter")).toBeVisible();
     await search.clear();
-    await page.getByText("398 other inverters").press("Enter");
+    await page.getByText("Inverter list", { exact: true }).press("Enter");
     const more = page.getByRole("button", { name: "Show more" });
     for (let i = 0; i < 9; i++) await more.press("Enter");
     await expect(page.getByRole("row", { name: /INV-400/ })).toBeVisible();
@@ -334,5 +349,37 @@ test("going offline keeps dated readings without a current total or report", asy
     await page.getByText("Inverter list", { exact: true }).press("Enter");
     await expect(page.getByRole("row", { name: /INV-07/ })).toContainText(
         "10:15",
+    );
+});
+
+test("only the excess over a partial outage is offered for reporting", async ({
+    page,
+}) => {
+    await setup(page, "partial", "tr");
+    await page.goto(path);
+    await expect(
+        page.getByText(/Kayıtlı kesintiye ek olarak 2 inverter üretmiyor/),
+    ).toBeVisible();
+    await page
+        .getByRole("link", { name: "Kesinti bildir", exact: true })
+        .click();
+    const notes = page
+        .getByRole("region", { name: "Kesinti bildir" })
+        .locator("textarea");
+    await expect(notes).toHaveValue(/INV-07[\s\S]*INV-18/);
+    await expect(notes).not.toHaveValue(/INV-0[12]/);
+});
+
+test("a recorded outage covering all zeros has no warning or reporting link", async ({
+    page,
+}) => {
+    await setup(page, "covered");
+    await page.goto(path);
+    await expect(
+        page.getByRole("heading", { name: "24 inverters · 1.6 MW · 10:15" }),
+    ).toBeVisible();
+    await expect(page.getByText(/inverters not producing/)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Report outage" })).toHaveCount(
+        0,
     );
 });

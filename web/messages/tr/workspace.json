@@ -106,6 +106,7 @@
         "mailFailed": "E-posta gönderilemedi.",
         "replacing": "Önceki bağlantı iptal edilecek.",
         "inverterList": "İnverter listesi",
+        "beyondOutage": "Kayıtlı kesintiye ek olarak",
         "idleCount": "{count} inverter üretmiyor · 0 kW",
         "missingCount": "{count} inverterden veri gelmiyor",
         "prolonged": "Uzun sürecekse bildirin, tahmin buna göre yenilenir.",

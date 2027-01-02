@@ -1089,6 +1089,10 @@ button.capacity-row:hover {
     margin: 0;
 }
 @media (width >= 600px) {
+    .text-button.inverter-report {
+        min-height: 24px;
+        padding-block: 0;
+    }
     .forecast-controls:has(.field-date-echo) {
         row-gap: var(--space-6);
         padding-bottom: var(--space-5);

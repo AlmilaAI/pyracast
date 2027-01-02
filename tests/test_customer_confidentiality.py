@@ -535,6 +535,7 @@ CUSTOMER_FIELDS = {
     "evaluated_at",
     "evidence_end",
     "evidence_start",
+    "excess",
     "existing",
     "expected_mwh",
     "expected_member_set",

@@ -106,6 +106,7 @@
         "mailFailed": "Email could not be sent.",
         "replacing": "This will cancel the previous link.",
         "inverterList": "Inverter list",
+        "beyondOutage": "Beyond the recorded outage ·",
         "idleCount": "{count, plural, one {# inverter not producing} other {# inverters not producing}} · 0 kW",
         "missingCount": "{count, plural, one {No data from # inverter} other {No data from # inverters}}",
         "prolonged": "If the outage will last, report it to update the forecast.",

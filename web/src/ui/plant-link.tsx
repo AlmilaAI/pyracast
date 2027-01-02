@@ -59,6 +59,7 @@ export function LinkLine({
         ) => (
             <span className="plant-row-problem">
                 <span aria-hidden="true">▲ </span>
+                {link.excess && t("beyondOutage") + " "}
                 {t(kind, { count })}
                 {at && ` · ${t("last", { time: stamp(at) })}`}
             </span>
@@ -174,7 +175,7 @@ export function PlantDataNotice({
                     <div className="button-group">
                         {t("prolonged")}
                         <AppLink
-                            className="text-button"
+                            className="text-button inverter-report"
                             href={
                                 routes.plant(tenant, region.id, "outages") +
                                 "#inverters"
