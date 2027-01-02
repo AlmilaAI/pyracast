@@ -4,7 +4,7 @@ Collect inverter readings independently of forecasts and settlement.
 
 ## Where
 
-Under `src/pyracast/links/`, see `connections.py` for grants, `installers.py` for delegation, `runtime.py` for leases and `inverters.py` for plant readings. Implement `contract.py` under `makers/`.
+Under `src/pyracast/links/`, see `connections.py`, `installers.py`, `runtime.py` and `inverters.py`. Implement `contract.py` under `makers/`.
 
 ## How it works
 
@@ -22,12 +22,12 @@ Inventory on connection and daily at 02:30 local. Budget endpoints separately, o
 
 - `/installer/` keeps the token in the fragment for reloads. Cookie-free, uncached previews cannot submit. Lock submissions by account and revision. Recheck issuing administrator, ownership, withdrawal and 14-day expiry. Inspection acknowledges one silence without resolving it.
 - Store only digest and issuance metadata. Revalidate before reconstructing installer links. Share invitation budgets. Email the requesting administrator once when plants await selection. Keep `/fusionsolar/` closed until every Turkish label in `web/src/features/workspace/connections/fusionsolar.ts` is verified.
-- `notices.py` queues one [mail](email-transport.md) per workspace, account and cause (refused login or withdrawn permission). Send 08:00–18:00 Istanbul, otherwise 08:30. Recheck access and administrator before sending. Rearm after 24 hours of resumed data.
+- `notices.py` groups [mail](email-transport.md) by workspace, account and cause. Any plant reporting for 24 hours rearms login warnings. Group withdrawals for 30 minutes. After 24 hours new withdrawals warn again. Send 08:00–18:00 Istanbul, otherwise 08:30. Recheck access and administrator. Recovery cancels unsent warnings.
 - Only owners see setup credentials or retry login. Rotate pending codes on withdrawal, replacement or expiry. Keep accepted credentials hidden until disconnection. Encrypt all listed stations’ names, codes, capacities and coordinates until selection or 24 hours, even when disabled.
 - Fence sends and writes by approved active grants. Split before storage. Retain consent and revocation user IDs. Revocation preserves history, clearing credentials on last grant. Purging it deletes login. Rotate discovery and compressed slices with application keys. Keep slices outside dumps 35 days.
 - Preserve collection through selection, cancellation and listing failure. Show retry times. Keep missing stations until removed or relisted.
 - Limit logins to four per ten minutes. Retry interruptions once after 30 minutes, then resume from Settings or `pyracast link_source --retry ACCOUNT_ID`. Alert operators on blocks, day-long silence or quota delays.
-- Keep double-precision UTC arrays, nulls and units. Connected zero counts. Undated positive readings need movement per inverter. Two daylight hours of misses ≤60 minutes apart establish silence. Partial silence shows delay.
+- Keep double-precision UTC arrays, nulls and units. Connected zero counts. Undated positive readings need movement per inverter. Daylight misses ≤60 minutes apart for two hours establish silence until data returns. Account for recorded outages.
 - Require metered export. Leave ambiguous scale and direction undecided. Gross hours require every inverter throughout five-minute slots. Honor latest revisions including withdrawals.
 
 ## Check
