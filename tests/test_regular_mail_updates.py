@@ -85,6 +85,7 @@ from tests.support.forecast_replay import (
     use_reserve,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_email import (
     METHOD,
@@ -2120,7 +2121,9 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     berlin = ZoneInfo(tz_name)
     Region.objects.filter(pk=system.region.pk).update(timezone=tz_name)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(timezone=tz_name)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id), timezone=tz_name
+    )
     system.region.refresh_from_db()
     plant.refresh_from_db()
     enrol_capacity(

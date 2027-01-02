@@ -12,6 +12,7 @@ import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
+import { AccountWarnings, hasDataProblem } from "@/ui/plant-link";
 import { PlantList } from "./plant-list";
 import { PendingOutagesStrip } from "./pending-outages";
 import { matchesSearch } from "./portfolio-search";
@@ -170,18 +171,29 @@ export function Portfolio() {
     const presentStatuses = SITE_STATUSES.filter((value) =>
         rows.some((site) => site.status === value),
     );
+    const links = useTranslations("Connections");
+    const connected = rows.some((s) => s.link);
+    const unlinked = connected ? rows.filter((s) => s.link === null).length : 0;
+    const problems = rows.filter(hasDataProblem).length;
     const showSearch = rows.length >= FILTER_THRESHOLD;
     const showStatusFilter =
-        rows.length >= FILTER_THRESHOLD && presentStatuses.length > 1;
+        showSearch &&
+        (presentStatuses.length > 1 || problems > 0 || unlinked > 0);
     const activeSearch = showSearch ? search : "";
     const activeStatus =
         showStatusFilter &&
-        (status === "all" || presentStatuses.includes(status as SiteStatus))
+        (status === "all" ||
+            (status === "unlinked" && unlinked > 0) ||
+            (status === "problem" && problems > 0) ||
+            presentStatuses.includes(status as SiteStatus))
             ? status
             : "all";
     const filtered = rows.filter(
         (site) =>
-            (activeStatus === "all" || site.status === activeStatus) &&
+            (activeStatus === "all" ||
+                (activeStatus === "problem" && hasDataProblem(site)) ||
+                (activeStatus === "unlinked" && site.link === null) ||
+                site.status === activeStatus) &&
             matchesSearch(site, activeSearch, locale),
     );
     const deletedPlants = canManage && !creating && (
@@ -361,6 +373,9 @@ export function Portfolio() {
                 </>
             ) : (
                 <section className="panel" aria-label={t("plants")}>
+                    {connected && (
+                        <AccountWarnings sites={rows} tenant={tenant.id} />
+                    )}
                     {(showSearch || showStatusFilter) && (
                         <div className="portfolio-toolbar">
                             {showSearch && (
@@ -386,6 +401,16 @@ export function Portfolio() {
                                     <option value="all">
                                         {t("allStatuses")}
                                     </option>
+                                    {problems > 0 && (
+                                        <option value="problem">
+                                            {links("problems")} ({problems})
+                                        </option>
+                                    )}
+                                    {unlinked > 0 && (
+                                        <option value="unlinked">
+                                            {links("unlinked")} ({unlinked})
+                                        </option>
+                                    )}
                                     {presentStatuses.map((value) => (
                                         <option key={value} value={value}>
                                             {label("RegionStatus", value)}
@@ -427,6 +452,7 @@ export function Portfolio() {
                         <PlantList
                             tenant={tenant.id}
                             sites={filtered}
+                            connected={connected}
                             tomorrow={tomorrow}
                         />
                     ) : (

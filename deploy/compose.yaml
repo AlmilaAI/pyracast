@@ -178,6 +178,7 @@ services:
       - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:ro
     environment:
       NODE_ENV: production
+      PYRACAST_PLANT_LINKS: ${PYRACAST_PLANT_LINKS:-0}
       NEXT_TELEMETRY_DISABLED: "1"
       PYRACAST_CONTENT_DIR: /content
       PYRACAST_KGUP_ACCURACY: src/features/public-site/kgup-accuracy.json

@@ -14,6 +14,7 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.plants.models import MethodIssue, PlantConfiguration
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
 from tests.support.series_reads import SeriesReads, local_day
@@ -325,8 +326,9 @@ def test_an_estimate_with_a_damaged_figure_is_omitted_without_using_an_older_one
 def test_an_estimate_before_the_first_configuration_keeps_the_issued_forecast_missing(
     series_reads: SeriesReads,
 ) -> None:
-    PlantConfiguration.objects.filter(plant=series_reads.plant).update(
-        created_at=NOW - timedelta(days=1)
+    replace_rows(
+        PlantConfiguration.objects.filter(plant=series_reads.plant),
+        created_at=NOW - timedelta(days=1),
     )
     missing = series_reads.forecast(-3)
     assert missing["unavailable_reason"] == "configuration_unavailable"
@@ -348,7 +350,7 @@ def test_a_missing_forecast_respects_the_cutoff_when_reading_readiness(
     series_reads: SeriesReads,
 ) -> None:
     plant = series_reads.plant
-    PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW)
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), created_at=NOW)
     today = series_reads.forecast(0)
     assert today["configuration_id"] is None
     assert today["unavailable_reason"] == "configuration_unavailable"

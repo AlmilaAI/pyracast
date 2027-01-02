@@ -25,6 +25,7 @@ from pyracast.solar import daylight_window, forecast_cutoff
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import System, plant_today
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     accept_any_record,
     capacity_of,
@@ -146,7 +147,9 @@ def test_the_last_unit_records_one_day_and_finishes_the_request_atomically(
     system, plant, facts = retrospective_plant(monkeypatch)
     if assumed:
         assert plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(created_at=NOW)
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=plant.current_configuration_id), created_at=NOW
+        )
     previous = SLOT.replace(hour=0, minute=0) - timedelta(days=1)
     held_run(previous, fetched_at=NOW - timedelta(seconds=1))
     gate = held_run(previous + timedelta(days=1), fetched_at=NOW)
@@ -203,7 +206,7 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
         revision=revision, approved_revision=revision, approved_at=NOW
     )
     earlier_site = {"latitude": 34.05, "longitude": -118.24, "timezone": "America/Los_Angeles"}
-    PlantConfiguration.objects.filter(pk=historical.pk).update(**earlier_site)
+    replace_rows(PlantConfiguration.objects.filter(pk=historical.pk), **earlier_site)
     historical.refresh_from_db()
     plant.current_configuration = PlantConfiguration.objects.create(
         production_start=plant_today(),

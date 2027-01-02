@@ -417,6 +417,8 @@ ALLOWED_SECRETS_CALLS: frozenset[tuple[str, str, str]] = frozenset(
         ("accounts/invitations.py", "compose_invitation", "token_urlsafe"),
         ("accounts/provider_signup.py", "issue_registration_id", "token_urlsafe"),
         ("accounts/session_tag.py", "issue_tag", "token_urlsafe"),
+        ("links/connections.py", "_start", "token_hex"),
+        ("links/connections.py", "_secret", "choice"),
         ("outreach/proof_access.py", "issue_proof_token", "token_urlsafe"),
         ("outreach/refusals.py", "issue_token", "token_urlsafe"),
     }

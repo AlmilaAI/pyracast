@@ -9,13 +9,26 @@ from pyracast.encryption import secret_cipher
 from pyracast.links.models import SourceAccount, SourceReply
 
 
+def _has_discovery() -> bool:
+    with connection.cursor() as cursor:
+        columns = connection.introspection.get_table_description(
+            cursor, SourceAccount._meta.db_table
+        )
+    return any(column.name == "discovery" for column in columns)
+
+
 @sensitive_variables()
 def link_secrets(*, rotate: bool = False) -> Iterator[tuple[str, str]]:
     tables = connection.introspection.table_names()
     for model, fields in (
         (
             SourceAccount,
-            {"secret": b"link-secret", "candidate": b"link-secret", "session": b"link-session"},
+            {
+                "secret": b"link-secret",
+                "candidate": b"link-secret",
+                "session": b"link-session",
+                "discovery": b"link-sites",
+            },
         ),
         (SourceReply, {"payload": b"link-reply"}),
     ):
@@ -24,6 +37,12 @@ def link_secrets(*, rotate: bool = False) -> Iterator[tuple[str, str]]:
                 return
             yield "unreadable", model._meta.db_table
             continue
+        # Release checks the old schema before applying the new migration.
+        if model is SourceAccount and not _has_discovery():
+            applied = MigrationRecorder(connection).applied_migrations()
+            if ("links", "0002_workspace_connections") in applied:
+                yield "unreadable", "links_sourceaccount discovery"
+            del fields["discovery"]
         rows = model.objects.order_by("pk").values_list("pk", *fields)
         if rotate:
             rows = rows.select_for_update()

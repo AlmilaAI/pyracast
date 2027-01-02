@@ -12,17 +12,23 @@ from pyracast.regions.zones import ISTANBUL_ZONE
 
 ZONE = ZoneInfo(ISTANBUL_ZONE)
 SITES = ("NE=1", "NE=2", "NE=3")
-INVENTORY = [
-    {
-        "stationCode": code,
-        "devTypeId": kind,
-        "id": -(10 * i + n),
-        "esnCode": f"S{i}{n}",
-        "invType": "SUN2000-100KTL-M2" if kind == 1 else None,
-    }
-    for i, code in enumerate(SITES, 1)
-    for n, kind in enumerate((1, 1, 17, 62), 1)
-]
+
+
+def _inventory(sites: tuple[str, ...]) -> list[Row]:
+    return [
+        {
+            "stationCode": code,
+            "devTypeId": kind,
+            "id": -(10 * i + n),
+            "esnCode": f"S{i}{n}",
+            "invType": "SUN2000-100KTL-M2" if kind == 1 else None,
+        }
+        for i, code in enumerate(sites, 1)
+        for n, kind in enumerate((1, 1, 17, 62), 1)
+    ]
+
+
+INVENTORY = _inventory(SITES)
 
 
 def _reply(
@@ -52,16 +58,25 @@ class Simulator:
         self,
         *,
         legacy: bool = False,
+        setup: bool = False,
+        sites: int = 3,
         stuck: bool = False,
         late: int = 20,
         refuse: dict[str, int] | None = None,
     ) -> None:
+        self.setup = setup
+        self.sites = tuple(f"NE={i + 1}" for i in range(sites))
+        self.fleet = _inventory(self.sites) if sites != len(SITES) else None
         self.legacy = legacy
         self.stuck = stuck
         self.late = late
         self.refuse = refuse or {}
         self.sessions: dict[str, tuple[str, datetime]] = {}
         self.calls: Counter[tuple[str, str, int]] = Counter()
+
+    @property
+    def inventory(self) -> list[Row]:
+        return self.fleet if self.fleet is not None else INVENTORY
 
     def _limit(self, user: str, op: str, now: datetime) -> int:
         seconds, limit = {
@@ -84,7 +99,7 @@ class Simulator:
             body = json.loads(request.content)
             if op == "login":
                 user = body["userName"]
-                if body["systemCode"] != "simulation":
+                if body["systemCode"] != "simulation" and not self.setup:
                     return _reply(code=20400)
                 if code := self._limit(user, op, now):
                     return _reply(code=code)
@@ -115,7 +130,8 @@ class Simulator:
             return _reply(code=401)
         if op in {"stations", "getStationList"}:
             page = body["pageNo"]
-            start = (page - 1) * 2
+            size = 2 if len(self.sites) == 3 else 100
+            start = (page - 1) * size
             prefix = "plant" if op == "stations" else "station"
             sites = [
                 {
@@ -125,14 +141,20 @@ class Simulator:
                     "longitude": 29,
                     "capacity": 1200 if prefix == "plant" else 1.2,
                 }
-                for s in SITES[start : start + 2]
+                for s in self.sites[start : start + size]
             ]
             return _reply(
-                {"list": sites, "pageCount": 2, "pageNo": page, "total": 3, "pageSize": 2}
+                {
+                    "list": sites,
+                    "pageCount": (len(self.sites) + size - 1) // size,
+                    "pageNo": page,
+                    "total": len(self.sites),
+                    "pageSize": size,
+                }
             )
         if op == "getDevList":
             return _reply(
-                [d for d in INVENTORY if d["stationCode"] in body["stationCodes"].split(",")]
+                [d for d in self.inventory if d["stationCode"] in body["stationCodes"].split(",")]
             )
         if op in {"getDevRealKpi", "getDevHistoryKpi", "getDevFiveMinutes"}:
             return self._devices(op, body, now)
@@ -189,7 +211,7 @@ class Simulator:
         if kind == 62:
             return _reply(code=20013)
         ids = body["devIds"].split(",")
-        devices = [d for d in INVENTORY if str(d["id"]) in ids]
+        devices = [d for d in self.inventory if str(d["id"]) in ids]
         if any(d["devTypeId"] != kind for d in devices):
             return _reply(code=20006)
         if op == "getDevRealKpi":

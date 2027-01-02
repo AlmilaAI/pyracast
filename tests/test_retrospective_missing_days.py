@@ -49,6 +49,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from pyracast.weather_centres.runs import cloud_run
 from tests.support.centre_weather import keep, keep_point_history_gaps
+from tests.support.immutable_rows import replace_rows
 from tests.support.incidents import incident
 from tests.support.job_states import (
     background_meter_competing,
@@ -198,7 +199,7 @@ def test_production_of_the_former_meter_point_plans_nothing(site: Morning) -> No
     corrected.revision = first.revision + 1
     corrected.created_at = site.now
     corrected.save(force_insert=True)
-    PlantConfiguration.objects.filter(pk=first.pk).update(measurement_basis="ac_generation")
+    replace_rows(PlantConfiguration.objects.filter(pk=first.pk), measurement_basis="ac_generation")
     site.plant.refresh_from_db()
     production_arrives(site)
     Plant.objects.filter(pk=site.plant.pk).update(current_configuration=corrected)
@@ -341,9 +342,9 @@ def test_settings_from_before_a_move_plan_nothing(site: Morning) -> None:
     assert configuration is not None
     settings = PlantConfiguration.objects.filter(pk=configuration.pk)
     current = settings.values_list("region_revision", flat=True).get()
-    settings.update(region_revision=current + 1)
+    replace_rows(settings, region_revision=current + 1)
     plans_nothing(site)
-    settings.update(region_revision=current)
+    replace_rows(settings, region_revision=current)
     assert planned_days(site) == QUALIFYING
 
 

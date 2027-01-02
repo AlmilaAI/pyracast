@@ -37,6 +37,7 @@ from tests.support.forecast_replay import (
     without,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT, TRACKING_ARRAYS
 from tests.support.provisional_measurements import published_acquisition
 
@@ -132,8 +133,9 @@ def test_ac_generation_issue_restores_cancelled_full_stop_hours_under_cutoff(
 ) -> None:
     rp = replay_plant(monkeypatch, settings)
     rp.register()
-    PlantConfiguration.objects.filter(pk=rp.configuration.pk).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=rp.configuration.pk),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     rp.configuration.refresh_from_db()
     rp.capacity(

@@ -145,6 +145,7 @@ from tests.support.workspace_screens import client_for
 
 ROOTS = frozenset(
     {
+        "links.SourceAccount",  # Grants point to accounts, which leave after the last grant.
         "regions.Region",
         "plants.Plant",
         "plants.PlantConfiguration",
@@ -194,6 +195,7 @@ FOREIGN_KEYS = {
     ("links.Device", "replaces"): LEAVES_FIRST,
     ("links.DeviceDay", "device"): ORDERED,
     ("links.LinkedHour", "grant"): ORDERED,
+    ("links.SourceGrant", "account"): ORDERED,
     ("links.SourceGrant", "plant"): ORDERED,
     ("links.SourceInvite", "plant"): ORDERED,
     ("links.SourceReply", "grant"): ORDERED,

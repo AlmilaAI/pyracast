@@ -104,6 +104,10 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": PERSONAL},
     TENANT + "change-requests/seen/": {"POST": PERSONAL},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": PERSONAL},
+    TENANT + "links/": {
+        "GET": DIRECT_ADMIN,
+        "POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),
+    },
     TENANT + "feed-tokens/": {
         "GET": DIRECT_ADMIN,
         "POST": Policy(Access.DIRECT_ADMIN, Throttle.SUBMISSION),

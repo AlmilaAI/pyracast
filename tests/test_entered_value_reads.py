@@ -72,6 +72,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, declared_start
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant, recorded_access
 from tests.support.morning_history import _solar_answer, _solar_point
@@ -758,8 +759,9 @@ def test_net_export_preview_meter_selection_without_net_export_configurations(
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
-    PlantConfiguration.objects.filter(pk=c1.pk).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=c1.pk),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     c1.refresh_from_db()
     start, end = local_day_bounds(DAY, c1.timezone)

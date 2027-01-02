@@ -46,6 +46,7 @@ from pyracast.regions.operations import correct_location
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
+from tests.support.immutable_rows import replace_rows
 from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
 from tests.support.method_issues import enrol_capacity
 from tests.support.production_changes import edit
@@ -237,16 +238,16 @@ def test_weather_history_needs_current_approved_tracking_and_production(
             )
         elif evidence == "configuration-zone":
             assert plant.current_configuration_id is not None
-            PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-                timezone="UTC"
+            replace_rows(
+                PlantConfiguration.objects.filter(pk=plant.current_configuration_id), timezone="UTC"
             )
         elif evidence == "stale":
             Region.objects.filter(pk=plant.region_id).update(revision=2)
         elif evidence == "zone":
             Region.objects.filter(pk=plant.region_id).update(timezone="UTC")
             assert plant.current_configuration_id is not None
-            PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-                timezone="UTC"
+            replace_rows(
+                PlantConfiguration.objects.filter(pk=plant.current_configuration_id), timezone="UTC"
             )
         elif evidence == "inconsistent-capacity":
             enrol_capacity(plant, weather.admin, AS_OF, (Row(1, DECLARED_START - DAY, 100, 130),))
@@ -788,8 +789,9 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
         mounting="fixed",
     )
     assert fixed_ac.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=fixed_ac.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=fixed_ac.current_configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     record_capacity(
         fixed_ac,
@@ -950,8 +952,9 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
             mounting="fixed",
         )
         assert refused_plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=refused_plant.current_configuration_id).update(
-            measurement_basis=basis
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=refused_plant.current_configuration_id),
+            measurement_basis=basis,
         )
         record_capacity(
             refused_plant,
@@ -987,8 +990,9 @@ def test_weather_backfill_follows_widened_serving_predicate_and_buys_nothing_for
         revision=3,
     )
     assert custom.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=custom.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=custom.current_configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     weather.reconcile()
     assert weather.feeds(fixed_net).get().status == "active"

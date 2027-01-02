@@ -191,6 +191,16 @@ def test_check_secrets_refuses_a_missing_table_once_any_of_its_creating_migratio
     assert check() == (1, "mfa_authenticator does not exist; the schema is incomplete.")
 
 
+def test_discovery_is_optional_only_before_the_connection_migration() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("ALTER TABLE links_sourceaccount DROP COLUMN discovery")
+    status, output = check()
+    assert status == 1
+    assert "links_sourceaccount discovery" in output
+    MigrationRecorder(connection).record_unapplied("links", "0002_workspace_connections")
+    assert check()[0] == 0
+
+
 def test_check_secrets_reads_no_migration_history_while_the_table_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

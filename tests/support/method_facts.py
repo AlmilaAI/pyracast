@@ -24,6 +24,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.approvals import approve_region
 from tests.support.hosted_weather import seed_hosted_run
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import capacity_of
 
 QUIET_NOW = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
@@ -105,8 +106,9 @@ def make_site(
         plant.refresh_from_db()
     if fixed_declared:
         assert plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-            measurement_basis=MeasurementBasis.AC_GENERATION
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
         )
         plant.refresh_from_db()
         roof = (

@@ -118,6 +118,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": (PERSONAL, None)},
     TENANT + "change-requests/seen/": {"POST": (PERSONAL, None)},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": (PERSONAL, None)},
+    TENANT + "links/": {"GET": (DIRECT_ADMIN, None), "POST": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "feed-tokens/": {"GET": (DIRECT_ADMIN, None), "POST": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (DIRECT_ADMIN, SUBMISSION)},
     TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": (DIRECT_ADMIN, SUBMISSION)},
@@ -238,6 +239,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "change-requests/<int:request_id>/seen/": {"POST": NOT_FOUND},
     TENANT + "change-requests/seen/": {"POST": OK},
     TENANT + "change-requests/<int:request_id>/withdraw/": {"POST": NOT_FOUND},
+    TENANT + "links/": {"GET": OK, "POST": INVALID},
     TENANT + "feed-tokens/": {"GET": OK, "POST": INVALID},
     TENANT + "feed-tokens/<int:token_id>/": {"DELETE": (401, "not_authenticated")},
     TENANT + "feed-tokens/<int:token_id>/rotate/": {"POST": INVALID},
@@ -379,6 +381,7 @@ def client_for(role: str, tenant_id: int, admin: User) -> Client:
     ("route", "method"),
     [(route, method) for route, methods in POLICIES.items() for method in methods],
 )
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
     system = make_system()
     plant = create_plant(
@@ -629,6 +632,7 @@ def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | 
     ]
     + [(PLANT + "export/", "HEAD"), (PLANT + "performance/export/", "HEAD")],
 )
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_only_while_editing(
     route: str,
     method: str,

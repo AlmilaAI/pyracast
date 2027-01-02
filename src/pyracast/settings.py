@@ -378,6 +378,7 @@ SPECTACULAR_SETTINGS = {
         "NotificationDeliveryErrorEnum": "pyracast.notifications.models.NotificationDeliveryError",
         "PreparedMessageFormatEnum": "pyracast.notifications.models.PreparedMessageFormat",
         "PreparedMessageKindEnum": "pyracast.notifications.models.PreparedMessageKind",
+        "PlantLinkStateEnum": "pyracast.links.overview.STATES",
         "ReminderStateEnum": "pyracast.notifications.models.ReminderState",
         "RecipientRoleEnum": "pyracast.notifications.models.RecipientRole",
         "ForecastUpdatesEnum": "pyracast.notifications.models.ForecastUpdates",

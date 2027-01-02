@@ -15,6 +15,7 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
 from pyracast.regions.models import Region
 from tests.support.concurrency import committed_elsewhere
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import capacity_of, fake_version, recorded_access
 from tests.support.retrospective import (
     DAY,
@@ -278,8 +279,9 @@ def test_trial_emits_a_refusal_when_its_vintage_has_no_configuration(
 
     system, plant, facts = retrospective_plant(monkeypatch)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=NOW + timedelta(seconds=1)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        created_at=NOW + timedelta(seconds=1),
     )
     (line,) = lines(
         system.admin.username,
@@ -306,8 +308,9 @@ def test_trial_refuses_a_vintage_before_reading_the_weather_access(
 
     system, plant, facts = retrospective_plant(monkeypatch)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=NOW + timedelta(seconds=1)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        created_at=NOW + timedelta(seconds=1),
     )
 
     def unread() -> None:

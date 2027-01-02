@@ -79,6 +79,7 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.job_states import seed_completed_meter_history
 from tests.support.meter_periods import seed_activation
 from tests.support.official_schedule import automatic_mapping, single_page_kgup_day
@@ -231,8 +232,10 @@ def _connect_plant(
     configuration = plant.current_configuration
     assert configuration is not None
     if basis != configuration.measurement_basis:
-        configuration.measurement_basis = basis
-        configuration.save(update_fields=("measurement_basis",))
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=configuration.pk), measurement_basis=basis
+        )
+        configuration.refresh_from_db()
     connection = EpiasConnection.objects.create(
         plant=plant,
         provider_plant_id=provider_id,

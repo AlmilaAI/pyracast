@@ -42,6 +42,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
 from pyracast.links.accounts import active_grants
+from pyracast.links.models import SourceAccount
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD, UNREAD_FOR
 from pyracast.metering import jobs as metering_jobs
@@ -1181,9 +1182,13 @@ def link_issues(now: datetime) -> tuple[int, ...]:
             "account__refusal",
         )
     )
+    setups = SourceAccount.objects.filter(
+        workspace__isnull=False, phase="checking", status="blocked"
+    ).values_list("pk", flat=True)
     return tuple(
         sorted(
-            {
+            set(setups)
+            | {
                 pk
                 for pk, status, last, pace, granted, refusal, reason in grants
                 if (

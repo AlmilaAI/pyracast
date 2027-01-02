@@ -68,6 +68,7 @@ from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, System, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.immutable_rows import replace_rows
 from tests.support.job_states import (
     background_meter_competing,
     cleanup_discovered_schedules,
@@ -1060,7 +1061,7 @@ def test_settlement_keeps_the_complete_part_of_the_first_market_day(
     _, link = enabled_feed(monkeypatch, day, first_capacity=day)
     config = link.plant.current_configuration
     assert config is not None
-    PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
+    replace_rows(PlantConfiguration.objects.filter(pk=config.pk), timezone="UTC")
     config.refresh_from_db()
     start, end = local_day_bounds(day, "Europe/Istanbul")
     window = MeterEvidenceWindow(config.pk, "net_export", day, day, start, end)

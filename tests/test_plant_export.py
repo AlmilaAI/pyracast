@@ -40,6 +40,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     MountKind,
     Plant,
+    PlantConfiguration,
     ProductionObservation,
     RegimeOrigin,
     SellerKind,
@@ -71,6 +72,7 @@ from pyracast.xlsx import (
     render,
 )
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.meter_periods import meter_source
 from tests.support.series_reads import (
@@ -451,10 +453,13 @@ def test_plant_export_dst_fold_and_quarter_hour_resolution(
     )
     cfg = series_reads.plant.current_configuration
     assert cfg is not None
-    cfg.timezone = "Europe/Berlin"
-    cfg.latitude = 52.5
-    cfg.longitude = 13.4
-    cfg.save(update_fields=["timezone", "latitude", "longitude"])
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=cfg.pk),
+        timezone="Europe/Berlin",
+        latitude=52.5,
+        longitude=13.4,
+    )
+    cfg.refresh_from_db()
     series_reads.plant.forecast_interval_minutes = 15
     series_reads.plant.save(update_fields=["forecast_interval_minutes"])
     series_reads.plant.refresh_from_db()
@@ -764,8 +769,11 @@ def test_plant_export_everything_bounds_and_workbook_variants(series_reads: Seri
     assert cutoff_resp.status_code == 200
 
     # AC-generation plant bounds and unconfigured plant export.
-    cfg.measurement_basis = MeasurementBasis.AC_GENERATION
-    cfg.save(update_fields=["measurement_basis"])
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=cfg.pk),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
+    )
+    cfg.refresh_from_db()
     assert production_date_bounds(series_reads.plant, cfg, NOW) is None
 
     draft_region = Region.objects.create(
