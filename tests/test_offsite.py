@@ -331,13 +331,15 @@ def test_setup_limits_one_account_token_to_one_bucket(monkeypatch: pytest.Monkey
         return {}
 
     monkeypatch.setattr(enable_offsite, "cf", cf)
-    config = enable_offsite.create_store(account, "only-this")
+    config = enable_offsite.create_store(account)
+    assert config["BUCKET"] == "pyracast-nightly"
+    assert calls[1][3:5] == ("--name", "pyracast-nightly")
     assert config["SECRET_ACCESS_KEY"] == hashlib.sha256(b"value").hexdigest()
     assert config["ACCESS_KEY_ID"] == "access"
     assert json.loads(calls[-1][-1]) == [
         {
             "effect": "allow",
-            "resources": {f"com.cloudflare.edge.r2.bucket.{account}_default_only-this": "*"},
+            "resources": {f"com.cloudflare.edge.r2.bucket.{account}_default_pyracast-nightly": "*"},
             "permission_groups": [{"id": "permission"}],
         }
     ]
@@ -361,13 +363,29 @@ def test_invalid_transfer_inputs_stop_before_storage(
         offsite.send(3, manifest)
 
 
-@pytest.mark.parametrize("index", range(5))
+@pytest.mark.parametrize("index", range(3))
 def test_setup_rejects_bad_resource_names(index: int, monkeypatch: pytest.MonkeyPatch) -> None:
     from scripts import enable_offsite
 
-    args = ["a" * 32, "backups", "project-id", "europe-west1-b", "vm"]
+    args = ["project-id", "europe-west1-b", "vm"]
     args[index] = "bad/name"
     monkeypatch.setattr(sys, "argv", ["setup", *args])
     monkeypatch.setattr(enable_offsite, "configure", Mock(side_effect=AssertionError))
     with pytest.raises(ValueError, match="Invalid"):
         enable_offsite.main()
+
+
+@pytest.mark.parametrize("accounts", [[], [{"id": "a" * 32}, {"id": "b" * 32}], [{"id": "-bad"}]])
+def test_setup_requires_one_valid_account_before_writing(
+    accounts: list[dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import enable_offsite
+
+    def cf(*args: str) -> object:
+        assert args == ("accounts", "list")
+        return accounts
+
+    monkeypatch.setattr(enable_offsite, "cf", cf)
+    with pytest.raises(ValueError, match="account"):
+        enable_offsite.configure(tmp_path / "settings")
+    assert not (tmp_path / "settings").exists()

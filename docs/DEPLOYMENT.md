@@ -122,7 +122,8 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 
 ### Offsite rehearsal
 
-Run `uv run --locked python -m scripts.enable_offsite ACCOUNT BUCKET PROJECT ZONE VM` from a dedicated full main checkout in `~/.local/share/pyracast-offsite` with cf, gcloud, age, Docker and user systemd.
+Run `uv run --locked python -m scripts.enable_offsite PROJECT ZONE VM` from a dedicated full main checkout in `~/.local/share/pyracast-offsite` with cf, gcloud, age, Docker and user systemd.
+Use a cf profile with access to exactly one account. The script creates the private bucket `pyracast-nightly`.
 The private `/var/lib/pyracast/offsite-store.json` enables [nightly copies](flows/host-supervision-and-alerting.md#backups).
 Protect the workstation's `~/.config/pyracast-offsite` directory independently. Its identity decrypts the full runtime settings.
 

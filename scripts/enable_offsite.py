@@ -11,6 +11,7 @@ from typing import Any
 
 from deploy import offsite
 
+BUCKET = "pyracast-nightly"
 ACCOUNT = re.compile(r"[a-f0-9]{32}")
 PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 ZONE = re.compile(r"[a-z]+-[a-z]+[0-9]+-[a-z]")
@@ -45,25 +46,33 @@ def cf(*arguments: str) -> Any:
     return json.loads(result.stdout)
 
 
-def create_store(account: str, bucket: str) -> dict[str, str]:
+def create_store(account: str) -> dict[str, str]:
     groups = cf("accounts", "tokens", "permission-groups", "list", "--name", PERMISSION)
     (group,) = [item["id"] for item in groups if item["name"] == PERMISSION]
-    cf("r2", "buckets", "create", "--name", bucket, "--location-hint", "weur")
+    cf("r2", "buckets", "create", "--name", BUCKET, "--location-hint", "weur")
     policy = {
         "effect": "allow",
-        "resources": {f"com.cloudflare.edge.r2.bucket.{account}_default_{bucket}": "*"},
+        "resources": {f"com.cloudflare.edge.r2.bucket.{account}_default_{BUCKET}": "*"},
         "permission_groups": [{"id": group}],
     }
-    token = cf("accounts", "tokens", "create", "--name", bucket, "--policies", json.dumps([policy]))
+    token = cf("accounts", "tokens", "create", "--name", BUCKET, "--policies", json.dumps([policy]))
     return {
         "ENDPOINT": f"https://{account}.r2.cloudflarestorage.com",
-        "BUCKET": bucket,
+        "BUCKET": BUCKET,
         "ACCESS_KEY_ID": token["id"],
         "SECRET_ACCESS_KEY": hashlib.sha256(token["value"].encode()).hexdigest(),
     }
 
 
-def configure(directory: Path, account: str, bucket: str) -> bytes:
+def configure(directory: Path) -> bytes:
+    accounts = cf("accounts", "list")
+    if len(accounts) != 1:
+        raise ValueError("Use a Cloudflare profile with access to exactly one account.")
+    account = accounts[0]["id"]
+    if not ACCOUNT.fullmatch(account):
+        raise ValueError("Invalid Cloudflare account ID.")
+    os.environ["CLOUDFLARE_ACCOUNT_ID"] = account
+
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     identity = directory / "identity"
     store = directory / "store.json"
@@ -73,13 +82,13 @@ def configure(directory: Path, account: str, bucket: str) -> bytes:
         ["age-keygen", "-y", "--", str(identity)], text=True
     ).strip()
     if not store.exists():
-        settings = create_store(account, bucket)
+        settings = create_store(account)
         settings["RECIPIENT"] = recipient
         with store.open("x") as stream:
             json.dump(settings, stream)
     config = offsite.settings(store)
     if (config["BUCKET"], config["ENDPOINT"], config["RECIPIENT"]) != (
-        bucket,
+        BUCKET,
         f"https://{account}.r2.cloudflarestorage.com",
         recipient,
     ):
@@ -89,13 +98,9 @@ def configure(directory: Path, account: str, bucket: str) -> bytes:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Enable nightly R2 copies and monthly recovery.")
-    for name in ("account", "bucket", "project", "zone", "vm"):
+    for name in ("project", "zone", "vm"):
         parser.add_argument(name)
     args = parser.parse_args()
-    if not ACCOUNT.fullmatch(args.account):
-        raise ValueError("Invalid account.")
-    if not offsite.BUCKET.fullmatch(args.bucket):
-        raise ValueError("Invalid bucket.")
     if not PROJECT.fullmatch(args.project):
         raise ValueError("Invalid project.")
     if not ZONE.fullmatch(args.zone):
@@ -106,8 +111,7 @@ def main() -> None:
     if not root.samefile(Path.cwd()):
         parser.error(f"Run from the dedicated checkout at {root}.")
     os.umask(0o077)
-    os.environ["CLOUDFLARE_ACCOUNT_ID"] = args.account
-    settings = configure(offsite.WORKSTATION, args.account, args.bucket)
+    settings = configure(offsite.WORKSTATION)
     subprocess.run(
         [
             "gcloud",
