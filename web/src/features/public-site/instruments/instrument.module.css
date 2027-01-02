@@ -103,12 +103,6 @@
     font: inherit;
 }
 
-.clockDigits {
-    display: inline-grid;
-    grid-template-columns: repeat(2, 1ch) 0.55ch repeat(2, 1ch);
-    text-align: center;
-}
-
 .steps td:nth-child(2) {
     font-variant-numeric: tabular-nums;
 }

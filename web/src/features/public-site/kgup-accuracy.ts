@@ -1,9 +1,8 @@
 import type { Language } from "@/i18n/language";
 import type { AccuracyFile, AccuracySums } from "@/lib/kgup-accuracy-file";
+import { dateLocales } from "./date-locales";
 
 export const utc = (day: string) => new Date(`${day}T00:00:00Z`);
-// Day before month in both languages, as elsewhere on the site.
-export const dateLocales = { tr: "tr", en: "en-GB" } as const;
 
 export function dayRange(language: Language, first: string, last: string) {
     return new Intl.DateTimeFormat(dateLocales[language], {

@@ -17,13 +17,13 @@ import type { AccuracyFile } from "@/lib/kgup-accuracy-file";
 import {
     accuracyFrom,
     accuracyGroups,
-    dateLocales,
     dayRange,
     utc,
     type Accuracy,
     type AccuracyMonth,
 } from "./kgup-accuracy";
 import { AccuracyChart } from "./kgup-accuracy-chart";
+import { dateLocales } from "./date-locales";
 import { kgupAccuracyCopy } from "./kgup-accuracy-copy";
 import styles from "./kgup-accuracy.module.css";
 import { SiteShell } from "./site-shell";
@@ -235,7 +235,10 @@ function Result({
                         recordedOutages && copy.recordedOutages,
                     ]}
                 />
-                <Meaning term={copy.plan} sentences={[copy.planMeaning]} />
+                <Meaning
+                    term={copy.plan}
+                    sentences={[copy.planMeaning, copy.planUpdates]}
+                />
             </dl>
             <a className={styles.action} href={proofRequestPath(language)}>
                 {copy.action}

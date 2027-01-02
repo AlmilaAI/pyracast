@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 import { allBlocksOf, kupstCalculatorReviews } from "@/lib/content/impact";
 import { kupstPath } from "@/lib/content/paths";
 import { KupstCalculator } from "./kupst-calculator";
-import { plantFinderCopy } from "./plant-finder-copy";
 import { SiteClose } from "./site-close";
 import type { GuideArticle } from "@/lib/content/blocks";
 import {
@@ -259,7 +258,7 @@ export function GuidePage({
                             <AccuracyLink from={meta.path} />
                         </article>
                     </div>
-                    <SiteClose tr copy={plantFinderCopy.tr} />
+                    <SiteClose />
                 </main>
             </SiteShell>
         </>
